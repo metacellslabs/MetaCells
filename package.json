@@ -64,7 +64,8 @@
     "pngjs": "^7.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "ws": "^8.20.1"
+    "ws": "^8.20.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@docusaurus/core": "^3.10.1",

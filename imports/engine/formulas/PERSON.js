@@ -83,6 +83,103 @@ function collectCellDependencies(items) {
   return dependencies;
 }
 
+function collectDescriptionDependencies(description, engine, sheetId) {
+  if (
+    !engine ||
+    typeof engine.collectExplicitMentionTokens !== 'function' ||
+    !description
+  ) {
+    return [];
+  }
+  const dependencies = [];
+  const seen = {};
+  const push = (dependency) => {
+    const source = dependency && typeof dependency === 'object' ? dependency : null;
+    if (!source || !source.kind) return;
+    const key = JSON.stringify(source);
+    if (seen[key]) return;
+    seen[key] = true;
+    dependencies.push(source);
+  };
+  engine.collectExplicitMentionTokens(description).forEach((token) => {
+    const mention = token && typeof token === 'object' ? token : null;
+    if (!mention) return;
+    if (mention.kind === 'plain') {
+      const rawToken = String(mention.token || '').trim();
+      if (!rawToken) return;
+      if (engine.isExistingCellId && engine.isExistingCellId(rawToken)) {
+        push({
+          kind: 'cell',
+          sheetId,
+          cellId: rawToken.toUpperCase(),
+        });
+        return;
+      }
+      push({ kind: 'named-ref', name: rawToken });
+      const named =
+        engine.storageService &&
+        typeof engine.storageService.resolveNamedCell === 'function'
+          ? engine.storageService.resolveNamedCell(rawToken)
+          : null;
+      if (named && named.sheetId && named.cellId) {
+        push({
+          kind: 'cell',
+          sheetId: String(named.sheetId || ''),
+          cellId: String(named.cellId || '').toUpperCase(),
+        });
+      }
+    } else if (mention.kind === 'sheet-cell') {
+      const refSheetId =
+        typeof engine.findSheetIdByName === 'function'
+          ? engine.findSheetIdByName(mention.sheetName)
+          : '';
+      if (refSheetId && mention.cellId) {
+        push({
+          kind: 'cell',
+          sheetId: refSheetId,
+          cellId: String(mention.cellId || '').toUpperCase(),
+        });
+      }
+    }
+  });
+  return dependencies;
+}
+
+function collectDependencySnapshotEntries(options) {
+  const collector =
+    options &&
+    options.dependencyCollector &&
+    typeof options.dependencyCollector === 'object'
+      ? options.dependencyCollector
+      : null;
+  if (!collector || typeof collector.snapshot !== 'function') return [];
+  const snapshot = collector.snapshot() || {};
+  const dependencies = [];
+  const seen = {};
+  const push = (dependency) => {
+    const source = dependency && typeof dependency === 'object' ? dependency : null;
+    if (!source || !source.kind) return;
+    const key = JSON.stringify(source);
+    if (seen[key]) return;
+    seen[key] = true;
+    dependencies.push(source);
+  };
+  (Array.isArray(snapshot.namedRefs) ? snapshot.namedRefs : []).forEach((name) => {
+    const normalizedName = String(name || '').trim();
+    if (normalizedName) push({ kind: 'named-ref', name: normalizedName });
+  });
+  (Array.isArray(snapshot.cells) ? snapshot.cells : []).forEach((cell) => {
+    const source = cell && typeof cell === 'object' ? cell : null;
+    if (!source || !source.sheetId || !source.cellId) return;
+    push({
+      kind: 'cell',
+      sheetId: String(source.sheetId || ''),
+      cellId: String(source.cellId || '').toUpperCase(),
+    });
+  });
+  return dependencies;
+}
+
 export default defineFormula({
   name: 'PERSON',
   signature: 'PERSON(description, [materials])',
@@ -97,10 +194,30 @@ export default defineFormula({
     '`=PERSON("SaaS pricing strategist", [@pricingNotes, "Be skeptical"])`',
   ],
   execute: ({ args, helpers, engine, sheetId, cellId, options }) => {
-    const description = normalizeText(
+    const rawDescription = normalizeText(
       helpers && typeof helpers.firstScalar === 'function'
         ? helpers.firstScalar(args[0])
         : args[0],
+    );
+    if (
+      engine &&
+      typeof engine.recordExplicitMentionDependenciesFromText === 'function'
+    ) {
+      engine.recordExplicitMentionDependenciesFromText(
+        sheetId,
+        rawDescription,
+        options,
+      );
+    }
+    const description = normalizeText(
+      engine && typeof engine.expandResolvableMentionsInTextValue === 'function'
+        ? engine.expandResolvableMentionsInTextValue(
+            sheetId,
+            rawDescription,
+            {},
+            options,
+          )
+        : rawDescription,
     );
     if (!description) return '';
     if (!engine || !engine.aiService || typeof engine.aiService.ask !== 'function') {
@@ -129,7 +246,11 @@ export default defineFormula({
             manualTriggerAI: !!(options && options.manualTriggerAI),
             triggeredBy:
               options && options.manualTriggerAI ? 'user' : 'auto',
-            dependencies: collectCellDependencies(materialItems),
+            dependencies: [
+              ...collectDependencySnapshotEntries(options),
+              ...collectDescriptionDependencies(rawDescription, engine, sheetId),
+              ...collectCellDependencies(materialItems),
+            ],
             personProfile: {
               description,
               materials,

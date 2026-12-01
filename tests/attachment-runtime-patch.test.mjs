@@ -18,11 +18,17 @@ import {
 import { Jobs, JOB_STATUS } from '../imports/api/jobs/index.js';
 import { subscribeWorkbookEvents } from '../imports/api/sheets/events/events-bus.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
+import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../imports/api/sheets/runtime-workbook-merge.js';
 
 const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 
 async function connectTestDb() {
   await connectToPostgresTestDatabase();
+}
+
+async function readPersistedWorkbook(sheetDocumentId) {
+  const document = await Sheets.findOneAsync(sheetDocumentId);
+  return mergeRuntimeWorkbookIntoDocumentWorkbook(document.workbook, document.runtimeWorkbook);
 }
 
 function buildWorkbookWithArtifact(artifactId) {
@@ -153,6 +159,7 @@ test('runtime mutation externalizes attachment content and sheets.one stays comp
   };
 
   await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+  Object.assign(workbook, await readPersistedWorkbook(sheetDocumentId));
 
   const inlineAttachment = buildAttachmentSourceValue({
     name: 'Copy of VentureFusion v27.pptx',
@@ -164,6 +171,10 @@ test('runtime mutation externalizes attachment content and sheets.one stays comp
   nextWorkbook.sheets['sheet-1'].cells.F18.displayValue =
     'Copy of VentureFusion v27.pptx';
   nextWorkbook.sheets['sheet-1'].cells.F18.state = 'resolved';
+  nextWorkbook.sheets['sheet-1'].cells.F18.runtime = {
+    ...nextWorkbook.sheets['sheet-1'].cells.F18.runtime,
+    value: inlineAttachment, displayValue: 'Copy of VentureFusion v27.pptx', state: 'resolved',
+  };
 
   await applyRuntimeWorkbookMutation({
     sheetDocumentId,
@@ -426,6 +437,7 @@ test('sheets.one recovers pending generated video value from completed AI job', 
   };
 
   await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+  Object.assign(workbook, await readPersistedWorkbook(sheetDocumentId));
 
   const pendingAttachment = buildAttachmentSourceValue({
     name: 'hello.mp4',
@@ -441,6 +453,11 @@ test('sheets.one recovers pending generated video value from completed AI job', 
   pendingWorkbook.sheets['sheet-1'].cells.G15.displayValue = 'hello.mp4';
   pendingWorkbook.sheets['sheet-1'].cells.G15.state = 'pending';
   pendingWorkbook.sheets['sheet-1'].cells.G15.computedVersion = 1;
+  pendingWorkbook.sheets['sheet-1'].cells.G15.runtime = {
+    ...pendingWorkbook.sheets['sheet-1'].cells.G15.runtime,
+    value: pendingAttachment, displayValue: pendingWorkbook.sheets['sheet-1'].cells.G15.displayValue,
+    state: 'pending', error: '', computedVersion: 1,
+  };
 
   await applyRuntimeWorkbookMutation({
     sheetDocumentId,
@@ -547,6 +564,7 @@ test('sheets.one explains missing generated video job as manual update action', 
   };
 
   await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+  Object.assign(workbook, await readPersistedWorkbook(sheetDocumentId));
 
   const pendingAttachment = buildAttachmentSourceValue({
     name: 'creating-content-used-to-feel-simple-now.mp4',
@@ -566,6 +584,11 @@ test('sheets.one explains missing generated video job as manual update action', 
     'creating-content-used-to-feel-simple-now.mp4';
   pendingWorkbook.sheets['sheet-1'].cells.F7.state = 'pending';
   pendingWorkbook.sheets['sheet-1'].cells.F7.computedVersion = 1;
+  pendingWorkbook.sheets['sheet-1'].cells.F7.runtime = {
+    ...pendingWorkbook.sheets['sheet-1'].cells.F7.runtime,
+    value: pendingAttachment, displayValue: pendingWorkbook.sheets['sheet-1'].cells.F7.displayValue,
+    state: 'pending', error: '', computedVersion: 1,
+  };
 
   await applyRuntimeWorkbookMutation({
     sheetDocumentId,

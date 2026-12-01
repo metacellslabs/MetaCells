@@ -4,11 +4,15 @@ import assert from 'node:assert/strict';
 import { FormulaEngine } from '../imports/engine/formula-engine.js';
 import { getRegisteredFormulaManifest } from '../imports/engine/formulas/index.js';
 
-function createFormulaEngine(cells, aiService) {
+function createFormulaEngine(cells, aiService, options = {}) {
   const normalizedCells = {};
   Object.keys(cells || {}).forEach((cellId) => {
     normalizedCells[String(cellId || '').toUpperCase()] = cells[cellId];
   });
+  const namedCells =
+    options && options.namedCells && typeof options.namedCells === 'object'
+      ? options.namedCells
+      : {};
 
   const storageService = {
     getCellValue(_sheetId, cellId) {
@@ -32,8 +36,8 @@ function createFormulaEngine(cells, aiService) {
     getCellVersionInfo() {
       return { sourceVersion: 11 };
     },
-    resolveNamedCell() {
-      return null;
+    resolveNamedCell(name) {
+      return namedCells[String(name || '').trim()] || null;
     },
   };
 
@@ -106,6 +110,65 @@ test('PERSON creates a queued reusable profile prompt from range materials', () 
   ]);
 });
 
+test('PERSON expands and records named refs inside string descriptions', () => {
+  let capturedPrompt = '';
+  let capturedOptions = null;
+  const dependencyCollector = {
+    cells: [],
+    namedRefs: [],
+    addCell(sheetId, cellId) {
+      this.cells.push({ sheetId, cellId });
+    },
+    addNamedRef(name) {
+      this.namedRefs.push(name);
+    },
+    snapshot() {
+      return {
+        cells: this.cells.slice(),
+        namedRefs: this.namedRefs.slice(),
+      };
+    },
+  };
+  const engine = createFormulaEngine(
+    {
+      B3: 'Industrial Water Treatment',
+      H1: '=PERSON("YC founder with experience in the industry: @industry")',
+    },
+    {
+      getMode() {
+        return 'auto';
+      },
+      ask(prompt, options) {
+        capturedPrompt = prompt;
+        capturedOptions = options;
+        return 'You are an industrial water strategist...';
+      },
+    },
+    {
+      namedCells: {
+        industry: {
+          sheetId: 'sheet-1',
+          cellId: 'B3',
+        },
+      },
+    },
+  );
+
+  assert.equal(
+    engine.evaluateCell('sheet-1', 'H1', {}, { dependencyCollector }),
+    'You are an industrial water strategist...',
+  );
+  assert.match(capturedPrompt, /industry: Industrial Water Treatment/);
+  assert.equal(
+    capturedOptions.queueMeta.personProfile.description,
+    'YC founder with experience in the industry: Industrial Water Treatment',
+  );
+  assert.deepEqual(capturedOptions.queueMeta.dependencies, [
+    { kind: 'named-ref', name: 'industry' },
+    { kind: 'cell', sheetId: 'sheet-1', cellId: 'B3' },
+  ]);
+});
+
 test('PERSON accepts a single referenced material cell as one material item', () => {
   let capturedPrompt = '';
   const engine = createFormulaEngine(
@@ -133,6 +196,86 @@ test('PERSON accepts a single referenced material cell as one material item', ()
     capturedPrompt,
     /1\. Material 1 \(literal\): Use short answers and flag weak evidence\./,
   );
+});
+
+test('effectful PERSON retries cached pending placeholders', () => {
+  const engine = createFormulaEngine(
+    {
+      A1: 'Research analyst',
+      C1: '=PERSON(@A1)',
+    },
+    {
+      getMode() {
+        return 'auto';
+      },
+      ask() {
+        return '...';
+      },
+    },
+  );
+
+  assert.equal(
+    engine.shouldRetryEffectfulFormulaCachedResult('sheet-1', 'C1', '...'),
+    true,
+  );
+  assert.equal(
+    engine.shouldRetryEffectfulFormulaCachedResult(
+      'sheet-1',
+      'C1',
+      'Waiting for @A1 to recompute',
+    ),
+    true,
+  );
+  assert.equal(
+    engine.shouldRetryEffectfulFormulaCachedResult(
+      'sheet-1',
+      'C1',
+      'You are a research analyst.',
+    ),
+    false,
+  );
+});
+
+test('effectful PERSON claim ignores processed token when cached value is pending', () => {
+  const processed = {};
+  const cells = {
+    A1: 'Research analyst',
+    C1: '=PERSON(@A1)',
+  };
+  const engine = createFormulaEngine(cells, {
+    getMode() {
+      return 'auto';
+    },
+    ask() {
+      return '...';
+    },
+  });
+  engine.storageService.getCellComputedValue = (_sheetId, cellId) =>
+    String(cellId || '').toUpperCase() === 'C1' ? '...' : '';
+  engine.storageService.getCellDisplayValue = (_sheetId, cellId) =>
+    String(cellId || '').toUpperCase() === 'C1' ? '...' : '';
+  engine.storageService.getCellEffectVersionToken = () => 'version-token';
+  engine.storageService.getCellProcessedChannelEventIds = () => processed;
+  engine.storageService.setCellRuntimeState = (_sheetId, _cellId, patch) => {
+    Object.assign(processed, patch.lastProcessedChannelEventIds || {});
+  };
+
+  const first = engine.claimEffectfulFormulaOperation(
+    'sheet-1',
+    'C1',
+    'ai:person',
+    { sheetId: 'sheet-1', cellId: 'C1' },
+    'payload-hash',
+  );
+  assert.equal(first.claimed, true);
+  const second = engine.claimEffectfulFormulaOperation(
+    'sheet-1',
+    'C1',
+    'ai:person',
+    { sheetId: 'sheet-1', cellId: 'C1' },
+    'payload-hash',
+  );
+  assert.equal(second.claimed, true);
 });
 
 test('PERSON is registered as an available built-in formula', () => {

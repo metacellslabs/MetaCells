@@ -21,6 +21,10 @@ import {
 import { syncAISpillControls } from './ai-spill-controls-runtime.js';
 import { requestRecompute } from './command-recompute-facade.js';
 import { getRequestRuntimeCache } from './runtime-cache-facade.js';
+import {
+  readRuntimeV2WorkbookPatch,
+  runRuntimeV2WorkbookCompute,
+} from './runtime-v2-client.js';
 import { debugLog } from '../../../lib/debug-log.js';
 import { getAIResultMode, isAIFormula } from '../../../lib/ai-formula.js';
 import {
@@ -498,6 +502,50 @@ function collectFormulaProbeInputs(app, options) {
     : app.inputs || [];
 }
 
+function isFormulaLikeCellRaw(app, cellId, raw) {
+  if (app && typeof app.isFormulaLikeRawValue === 'function') {
+    return app.isFormulaLikeRawValue(raw);
+  }
+  var meta =
+    app && typeof app.getCellMeta === 'function' ? app.getCellMeta(cellId) : null;
+  return (
+    String(raw || '').charAt(0) === '=' ||
+    isAIFormula(raw, meta) ||
+    !!getAIResultMode(raw, meta)
+  );
+}
+
+function collectFormulaCellIds(app, sheetId) {
+  if (
+    app &&
+    app.storage &&
+    typeof app.storage.listAllCellIds === 'function' &&
+    typeof app.storage.getCellValue === 'function'
+  ) {
+    var entries = app.storage.listAllCellIds();
+    var cellIds = [];
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      if (!entry || String(entry.sheetId || '') !== String(sheetId || '')) continue;
+      var cellId = String(entry.cellId || '').toUpperCase();
+      var raw = String(app.storage.getCellValue(sheetId, cellId) || '');
+      if (raw && isFormulaLikeCellRaw(app, cellId, raw)) cellIds.push(cellId);
+    }
+    return cellIds;
+  }
+
+  var inputs = collectFormulaProbeInputs(app, { includeDetached: true });
+  var fallbackCellIds = [];
+  for (var inputIndex = 0; inputIndex < inputs.length; inputIndex++) {
+    var input = inputs[inputIndex];
+    var fallbackRaw = app.getRawCellValue(input.id);
+    if (fallbackRaw && isFormulaLikeCellRaw(app, input.id, fallbackRaw)) {
+      fallbackCellIds.push(String(input.id || '').toUpperCase());
+    }
+  }
+  return fallbackCellIds;
+}
+
 export function renderCurrentSheetFromStorage(app) {
   var options =
     arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
@@ -516,14 +564,12 @@ export function renderCurrentSheetFromStorage(app) {
     app.ensureGridCapacityForStorage(app.storage.storage.snapshot());
   }
 
-  var formulaCount = 0;
+  var visibleSheetId =
+    typeof app.getVisibleSheetId === 'function'
+      ? app.getVisibleSheetId()
+      : app.activeSheetId;
+  var formulaCount = collectFormulaCellIds(app, visibleSheetId).length;
   var mountedInputs = collectFormulaProbeInputs(app);
-  for (var i = 0; i < mountedInputs.length; i++) {
-    var probeRaw = app.getRawCellValue(mountedInputs[i].id);
-    if (probeRaw && app.isFormulaLikeRawValue(probeRaw)) {
-      formulaCount++;
-    }
-  }
   var formulaDone = 0;
   app.updateCalcProgress(0, formulaCount);
 
@@ -563,11 +609,127 @@ export function renderCurrentSheetFromStorage(app) {
   syncAISpillControls(app);
 }
 
+function getRuntimeV2WorkbookSnapshot(app) {
+  return app &&
+    app.storage &&
+    app.storage.storage &&
+    typeof app.storage.storage.snapshot === 'function'
+    ? app.storage.storage.snapshot()
+    : {};
+}
+
+function applyRuntimeV2PatchResult(app, sheetId, result) {
+  const sheetPatch =
+    result &&
+    result.cellPatchBySheet &&
+    result.cellPatchBySheet[sheetId] &&
+    typeof result.cellPatchBySheet[sheetId] === 'object'
+      ? result.cellPatchBySheet[sheetId]
+      : null;
+  if (!sheetPatch) return false;
+  const applied = applyServerRuntimePatch(app, sheetId, sheetPatch);
+  if (!applied) return false;
+  const cellIds = collectSheetPatchCellIds(sheetPatch);
+  if (
+    cellIds.length &&
+    typeof app.ensureGridCapacityForCellIds === 'function'
+  ) {
+    app.ensureGridCapacityForCellIds(cellIds);
+  }
+  renderChangedCellIds(app, cellIds);
+  return true;
+}
+
+function computeAllWithRuntimeV2(app, options = {}) {
+  const targetSheetId = String(options.targetSheetId || '').trim();
+  const activeSheetId =
+    targetSheetId ||
+    (typeof app.getVisibleSheetId === 'function'
+      ? app.getVisibleSheetId()
+      : app.activeSheetId);
+  const isManualTrigger = options.manualTriggerAI === true;
+  if (app._computeAllInFlight && !isManualTrigger) return;
+  if (
+    !options.forceRefreshAI &&
+    !options.bypassPendingEdit &&
+    app.hasActiveEditSession &&
+    app.hasActiveEditSession()
+  ) {
+    return;
+  }
+  app.backgroundComputeEnabled = true;
+  app._computeAllInFlight = true;
+  if (isManualTrigger) {
+    app.isManualAIUpdating = true;
+    app.syncAIModeUI();
+  }
+  app.updateCalcProgress(0, 1);
+  const workbook = getRuntimeV2WorkbookSnapshot(app);
+  const promise = runRuntimeV2WorkbookCompute({
+    workbookId: app.sheetDocumentId,
+    sheetId: activeSheetId,
+    workbook,
+    // Runtime V2 owns the full sheet projection. Reuse checks keep already
+    // current cells idempotent while downstream async chains settle in order.
+    cellIds: [],
+    onPatch: (patch) => {
+      applyRuntimeV2PatchResult(app, activeSheetId, patch);
+    },
+  })
+    .then((result) => {
+      clearUncomputedMonitorFailure(app);
+      applyRuntimeV2PatchResult(app, activeSheetId, result);
+      return result;
+    })
+    .catch((error) => {
+      console.error('[sheet] Runtime V2 compute failed', error);
+      recordUncomputedMonitorFailure(app, error);
+      return null;
+    })
+    .finally(() => {
+      app._computeAllInFlight = false;
+      if (isManualTrigger) {
+        app.isManualAIUpdating = false;
+        app.syncAIModeUI();
+      }
+      app.finishCalcProgress(1);
+    });
+  return promise;
+}
+
+function refreshVisibleSheetFromRuntimeV2(app, options = {}) {
+  if (
+    !options.bypassPendingEdit &&
+    app.hasActiveEditSession &&
+    app.hasActiveEditSession()
+  ) {
+    return Promise.resolve(null);
+  }
+  const activeSheetId =
+    typeof app.getVisibleSheetId === 'function'
+      ? app.getVisibleSheetId()
+      : app.activeSheetId;
+  return readRuntimeV2WorkbookPatch(app.sheetDocumentId, activeSheetId)
+    .then((result) => {
+      clearUncomputedMonitorFailure(app);
+      applyRuntimeV2PatchResult(app, activeSheetId, result);
+      return result;
+    })
+    .catch((error) => {
+      console.error('[sheet] Runtime V2 projection refresh failed', error);
+      recordUncomputedMonitorFailure(app, error);
+      return null;
+    });
+}
+
 export function computeAll(app) {
   var options =
     arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
       ? arguments[1]
       : {};
+  if (app && app.runtimeAuthority === 'v2') {
+    return computeAllWithRuntimeV2(app, options);
+  }
   var trace =
     options && options.trace && typeof options.trace === 'object'
       ? options.trace
@@ -595,16 +757,12 @@ export function computeAll(app) {
   }
   app.ensureActiveCell();
 
-  var formulaCount = 0;
-  var computeProbeInputs = collectFormulaProbeInputs(app, {
-    includeDetached: true,
-  });
-  for (var i = 0; i < computeProbeInputs.length; i++) {
-    var probeRaw = app.getRawCellValue(computeProbeInputs[i].id);
-    if (probeRaw && app.isFormulaLikeRawValue(probeRaw)) {
-      formulaCount++;
-    }
-  }
+  var formulaSheetId =
+    targetSheetId ||
+    (typeof app.getVisibleSheetId === 'function'
+      ? app.getVisibleSheetId()
+      : app.activeSheetId);
+  var formulaCount = collectFormulaCellIds(app, formulaSheetId).length;
   var formulaDone = 0;
   app.updateCalcProgress(0, formulaCount);
 
@@ -825,6 +983,9 @@ export function refreshVisibleSheetFromServer(app) {
       ? arguments[1]
       : {};
   if (!app || app.isReportActive()) return Promise.resolve(null);
+  if (app.runtimeAuthority === 'v2') {
+    return refreshVisibleSheetFromRuntimeV2(app, options);
+  }
   if (
     !options.bypassPendingEdit &&
     app.hasActiveEditSession &&
@@ -1030,10 +1191,16 @@ export { getRenderTargetsForComputeResult, mergeComputeResultRenderCellIds };
 
 function needsFormulaRecompute(app, sheetId, input, options) {
   var opts = options && typeof options === 'object' ? options : {};
-  if (!app || !sheetId || !input) return false;
-  var raw = app.getRawCellValue(input.id);
+  var cellId = String(
+    (input && typeof input === 'object' ? input.id : input) || '',
+  ).toUpperCase();
+  if (!app || !sheetId || !cellId) return false;
+  var raw =
+    app.storage && typeof app.storage.getCellValue === 'function'
+      ? String(app.storage.getCellValue(sheetId, cellId) || '')
+      : app.getRawCellValue(cellId);
   var meta =
-    app && typeof app.getCellMeta === 'function' ? app.getCellMeta(input.id) : null;
+    app && typeof app.getCellMeta === 'function' ? app.getCellMeta(cellId) : null;
   var aiResultMode = getAIResultMode(raw, meta);
   if (
     !raw ||
@@ -1048,7 +1215,7 @@ function needsFormulaRecompute(app, sheetId, input, options) {
     typeof app.isExplicitAsyncFormulaRaw === 'function' &&
     app.isExplicitAsyncFormulaRaw(raw);
   var state = normalizeCellStatusCode(
-    app.storage.getCellState(sheetId, input.id),
+    app.storage.getCellState(sheetId, cellId),
     CELL_STATUSES.EMPTY,
   );
   if (
@@ -1060,7 +1227,7 @@ function needsFormulaRecompute(app, sheetId, input, options) {
   }
   if (state === CELL_STATUSES.PENDING || state === CELL_STATUSES.STALE) return true;
   if (state === CELL_STATUSES.RESOLVED) return false;
-  var display = String(app.storage.getCellDisplayValue(sheetId, input.id) || '');
+  var display = String(app.storage.getCellDisplayValue(sheetId, cellId) || '');
   if (
     opts.ignoreAsyncPending &&
     isExplicitAsync &&
@@ -1069,7 +1236,10 @@ function needsFormulaRecompute(app, sheetId, input, options) {
     return false;
   }
   if (!display.trim()) return true;
-  var output = input.parentElement.querySelector('.cell-output');
+  var output =
+    input && input.parentElement
+      ? input.parentElement.querySelector('.cell-output')
+      : null;
   var shown = output ? String(output.textContent || '').trim() : '';
   if (opts.ignoreAsyncPending && isExplicitAsync && shown === '...') {
     return false;
@@ -1089,14 +1259,23 @@ function collectUncomputedCellIds(app) {
       ? app.getVisibleSheetId()
       : app.activeSheetId;
   var ignoreAsyncPending = !!(app && app.serverPushEventsEnabled);
+  var formulaCellIds = collectFormulaCellIds(app, sheetId);
+  var mountedInputById = {};
+  var mountedInputs = Array.isArray(app.inputs) ? app.inputs : [];
+  for (var mountedIndex = 0; mountedIndex < mountedInputs.length; mountedIndex++) {
+    var mountedInput = mountedInputs[mountedIndex];
+    if (!mountedInput || !mountedInput.id) continue;
+    mountedInputById[String(mountedInput.id).toUpperCase()] = mountedInput;
+  }
   var cellIds = [];
-  for (var i = 0; i < app.inputs.length; i++) {
+  for (var i = 0; i < formulaCellIds.length; i++) {
+    var cellId = formulaCellIds[i];
     if (
-      needsFormulaRecompute(app, sheetId, app.inputs[i], {
+      needsFormulaRecompute(app, sheetId, mountedInputById[cellId] || cellId, {
         ignoreAsyncPending: ignoreAsyncPending,
       })
     ) {
-      cellIds.push(String(app.inputs[i].id || '').toUpperCase());
+      cellIds.push(cellId);
     }
   }
   return cellIds;

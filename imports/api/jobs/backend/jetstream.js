@@ -132,6 +132,10 @@ function buildConsumerConfig(type, options = {}) {
     1,
     normalizePositiveInteger(options.concurrency, 1),
   );
+  const maxAckPending = Math.max(
+    concurrency,
+    normalizePositiveInteger(options.maxAckPending, concurrency),
+  );
   const maxWaiting = Math.max(
     8,
     normalizePositiveInteger(options.maxWaiting, concurrency * 4),
@@ -144,7 +148,7 @@ function buildConsumerConfig(type, options = {}) {
     ack_wait: nanos(ackWaitMs),
     max_deliver: maxDeliver,
     max_waiting: maxWaiting,
-    max_ack_pending: concurrency,
+    max_ack_pending: maxAckPending,
     filter_subject: buildTypeSubject(type),
     inactive_threshold: nanos(10 * 60_000),
   };
@@ -456,7 +460,12 @@ async function getBoundConsumer(type, options = {}) {
   };
 }
 
-export async function enqueueJobToExecutionBackend({ type, jobId, notBeforeAt = null }) {
+export async function enqueueJobToExecutionBackend({
+  type,
+  jobId,
+  notBeforeAt = null,
+  messageIdSuffix = '',
+}) {
   const normalizedNotBeforeAt =
     notBeforeAt instanceof Date
       ? notBeforeAt.toISOString()
@@ -467,6 +476,7 @@ export async function enqueueJobToExecutionBackend({ type, jobId, notBeforeAt = 
     notBeforeAt: normalizedNotBeforeAt,
     ts: Date.now(),
   };
+  const normalizedMessageIdSuffix = String(messageIdSuffix || '').trim();
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -478,7 +488,7 @@ export async function enqueueJobToExecutionBackend({ type, jobId, notBeforeAt = 
           buildTypeSubject(type),
           new TextEncoder().encode(JSON.stringify(payload)),
           {
-            msgID: `job:${payload.jobId}`,
+            msgID: `job:${payload.jobId}${normalizedMessageIdSuffix ? `:${normalizedMessageIdSuffix}` : ''}`,
           },
         ),
         'jetstream publish',

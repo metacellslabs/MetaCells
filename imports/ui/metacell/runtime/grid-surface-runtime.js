@@ -1,5 +1,7 @@
 import { buildGridCellMarkup, columnIndexToLabel } from './grid-cell-runtime.js';
 
+const INITIAL_MATERIALIZED_ROW_COUNT = 48;
+
 function annotateGridHeaderCell(cell, rowIndex, colIndex) {
   if (!cell || !cell.dataset) return;
   if (rowIndex === 0 && colIndex === 0) {
@@ -20,31 +22,94 @@ function annotateGridHeaderCell(cell, rowIndex, colIndex) {
   cell.dataset.cellId = String(columnIndexToLabel(colIndex) || '') + String(rowIndex || '');
 }
 
+function populateGridDataRow(grid, row, rowIndex) {
+  for (var colIndex = 0; colIndex <= grid.cols; colIndex++) {
+    var cell = row.insertCell(-1);
+    cell.innerHTML = buildGridCellMarkup(rowIndex, colIndex);
+    annotateGridHeaderCell(cell, rowIndex, colIndex);
+  }
+  return row;
+}
+
+export function buildGridDataRow(grid, rowIndex) {
+  return populateGridDataRow(grid, document.createElement('tr'), rowIndex);
+}
+
+function populateInitialGridRowPlaceholder(grid, row, rowIndex) {
+  row.className = 'grid-row-placeholder';
+  row.dataset.rowPlaceholder = 'true';
+  row.dataset.rowIndex = String(rowIndex);
+  var rowHeight = Math.max(24, Number(grid.defaultRowHeight || 24)) + 'px';
+  var cell = row.insertCell(-1);
+  cell.className = 'grid-row-placeholder-cell';
+  cell.colSpan = Math.max(1, Number(grid.cols || 0) + 1);
+  cell.setAttribute('aria-hidden', 'true');
+  cell.style.height = rowHeight;
+  cell.style.minHeight = rowHeight;
+  cell.style.maxHeight = rowHeight;
+  cell.style.boxSizing = 'border-box';
+  row.style.height = rowHeight;
+  row.style.minHeight = rowHeight;
+  row.style.maxHeight = rowHeight;
+  return row;
+}
+
+export function buildInitialGridRowPlaceholder(grid, rowIndex) {
+  return populateInitialGridRowPlaceholder(
+    grid,
+    document.createElement('tr'),
+    rowIndex,
+  );
+}
+
+export function materializeGridRow(grid, rowIndex, placeholder) {
+  if (!grid || !grid.table || rowIndex < 1) return null;
+  var currentRow = placeholder || grid.table.rows[rowIndex] || null;
+  if (!currentRow || currentRow.dataset.rowPlaceholder !== 'true') {
+    return currentRow;
+  }
+  var row = buildGridDataRow(grid, rowIndex);
+  row.dataset.rowMounted = 'true';
+  row.dataset.gridRowIndex = String(rowIndex);
+  if (currentRow.parentNode) currentRow.parentNode.replaceChild(row, currentRow);
+  return row;
+}
+
 export function buildGridSurface(grid) {
-  for (var i = 0; i <= grid.rows; i++) {
+  populateGridDataRow(grid, grid.table.insertRow(-1), 0);
+  var materializedRows = Math.min(
+    grid.rows,
+    Math.max(1, Number(grid.initialMaterializedRows || INITIAL_MATERIALIZED_ROW_COUNT)),
+  );
+  for (var rowIndex = 1; rowIndex <= grid.rows; rowIndex++) {
     var row = grid.table.insertRow(-1);
-    for (var j = 0; j <= grid.cols; j++) {
-      var cell = row.insertCell(-1);
-      cell.innerHTML = buildGridCellMarkup(i, j);
-      annotateGridHeaderCell(cell, i, j);
+    if (rowIndex <= materializedRows) {
+      populateGridDataRow(grid, row, rowIndex);
+    } else {
+      populateInitialGridRowPlaceholder(grid, row, rowIndex);
     }
   }
 }
 
 export function appendGridRows(grid, startRowIndex, endRowIndex) {
+  var materializedRows = Math.max(
+    1,
+    Number(grid.initialMaterializedRows || INITIAL_MATERIALIZED_ROW_COUNT),
+  );
   for (var rowIndex = startRowIndex; rowIndex <= endRowIndex; rowIndex++) {
     var row = grid.table.insertRow(-1);
-    for (var colIndex = 0; colIndex <= grid.cols; colIndex++) {
-      var cell = row.insertCell(-1);
-      cell.innerHTML = buildGridCellMarkup(rowIndex, colIndex);
-      annotateGridHeaderCell(cell, rowIndex, colIndex);
-    }
+    if (rowIndex <= materializedRows) populateGridDataRow(grid, row, rowIndex);
+    else populateInitialGridRowPlaceholder(grid, row, rowIndex);
   }
 }
 
 export function appendGridColumns(grid, startColIndex, endColIndex) {
   for (var rowIndex = 0; rowIndex < grid.table.rows.length; rowIndex++) {
     var row = grid.table.rows[rowIndex];
+    if (row && row.dataset.rowPlaceholder === 'true') {
+      if (row.cells[0]) row.cells[0].colSpan = endColIndex + 1;
+      continue;
+    }
     for (var colIndex = startColIndex; colIndex <= endColIndex; colIndex++) {
       var cell = row.insertCell(-1);
       cell.innerHTML = buildGridCellMarkup(rowIndex, colIndex);
@@ -60,7 +125,9 @@ export function fitGridRowHeaderColumnWidth(grid) {
   var width = Math.max(28, 10 + digits * 8);
 
   for (var r = 0; r < grid.table.rows.length; r++) {
-    var cell = grid.table.rows[r].cells[0];
+    var targetRow = grid.table.rows[r];
+    if (targetRow && targetRow.dataset.rowPlaceholder === 'true') continue;
+    var cell = targetRow.cells[0];
     if (!cell) continue;
     cell.style.width = width + 'px';
     cell.style.minWidth = width + 'px';
@@ -92,6 +159,7 @@ export function stabilizeGridHeaderMetrics(grid) {
       row.style.minHeight = grid.defaultRowHeight + 'px';
       row.style.maxHeight = grid.defaultRowHeight + 'px';
     }
+    if (row && row.dataset.rowPlaceholder === 'true') continue;
     var rowHeader = grid.table.rows[r].cells[0];
     if (!rowHeader) continue;
     rowHeader.style.height = grid.defaultRowHeight + 'px';
@@ -167,7 +235,9 @@ export function installGridResizeHandles(grid, onColumnResize, onRowResize, opti
   }
 
   for (var rowIndex = startRowIndex; rowIndex < grid.table.rows.length; rowIndex++) {
-    var rowHeader = grid.table.rows[rowIndex].cells[0];
+    var targetRow = grid.table.rows[rowIndex];
+    if (targetRow && targetRow.dataset.rowPlaceholder === 'true') continue;
+    var rowHeader = targetRow.cells[0];
     if (!rowHeader || rowHeader.dataset.resizeBound === 'true') continue;
     rowHeader.classList.add('row-header');
     rowHeader.dataset.resizeBound = 'true';

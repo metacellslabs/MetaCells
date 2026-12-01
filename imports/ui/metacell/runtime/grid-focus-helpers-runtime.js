@@ -1,18 +1,29 @@
 export function focusCellProxy(app, input) {
   if (!app || !input) return false;
+  if (app.grid && typeof app.grid.ensureInputRendered === 'function') {
+    app.grid.ensureInputRendered(input);
+  }
   var proxy =
     app.grid && typeof app.grid.getFocusProxy === 'function'
       ? app.grid.getFocusProxy(input)
       : null;
-  if (proxy && typeof proxy.focus === 'function') {
-    proxy.focus();
-    return true;
+  var target = proxy && typeof proxy.focus === 'function' ? proxy : input;
+  if (!target || typeof target.focus !== 'function') return false;
+  try {
+    target.focus({ preventScroll: true });
+  } catch (_error) {
+    target.focus();
   }
-  if (typeof input.focus === 'function') {
-    input.focus();
-    return true;
+  if (
+    input.parentElement &&
+    typeof input.parentElement.scrollIntoView === 'function'
+  ) {
+    input.parentElement.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    });
   }
-  return false;
+  return true;
 }
 
 export function focusActiveEditor(app) {

@@ -59,6 +59,12 @@ Vite browser code can use aliases from `vite.config.js` and `jsconfig.json`: `@/
 - `publish-security`: package moderation rules for secret exposure and unsafe content.
 - `push`: mobile push route registration.
 - `runtime-events`: workbook/runtime event persistence.
+- `runtime-v2`: isolated `/api/v2` authoring, transactional graph,
+  command/outbox transport, projections, rollout, governor, quota/cost,
+  virtual/mobile runs, schedules, approvals, artifacts, channels, enterprise
+  policies/audit/retention/restore, schema registry, package governance,
+  connector installations, developer sandbox contracts, and workbook-scoped
+  UI execution rollout.
 - `schedules`: scheduled formula and automation execution.
 - `search`: search API integration and indexing helpers.
 - `settings`: app, provider, channel, and runtime setting models.
@@ -74,6 +80,38 @@ The route table lives in `imports/ui/app/routes.jsx`. Page components live in `i
 Static React UI copy must be read through `imports/ui/i18n/index.js` instead of hardcoded in JSX, props, page shells, toolbar labels, dialogs, notifications, or accessibility attributes. Add new English strings to `imports/ui/i18n/en.js` with short semantic keys such as `action.close`, `nav.settings`, `billing.overviewSubtitle`, or `workflow.noMatches`; avoid generated component-path keys, numeric suffixes, and duplicate values. When copy needs injected values, define that catalog entry as a function and call `t(key, params)` from the component.
 
 The low-level workbook behavior is intentionally split into smaller runtime modules under `imports/ui/metacell/runtime`. Prefer adding new workbook behavior through the relevant runtime facade/module instead of directly mutating DOM, cell records, selection state, or server patches.
+
+`imports/ui/metacell/runtime/runtime-v2-client.js` is the workbook cutover
+adapter. It maps authored cells to `/api/v2/authoring`, dispatches V2 compute,
+and applies projection-only workbook patches. It must not read legacy runtime
+values when a V2 projection is missing. In `v2-only`, it also synchronizes the
+complete authored sheet before reading projections.
+
+`imports/api/runtime-v2/rollout.js` owns `v2-only` authority and queue gating.
+`imports/api/runtime-v2/compatibility.js` owns the guarded one-way authoring
+migration and removes legacy runtime fields only after coverage verification.
+`imports/api/sheets/index.js` must keep document reads/saves authoring-only and
+reject legacy compute/repair for V2-only workbooks.
+
+`imports/api/sheets/runtime-workbook-merge.js` owns the legacy runtime overlay
+boundary. Dependency tokens are monotonic for an unchanged authored source:
+an older `dependencyVersion`, or a conflicting non-empty signature at the same
+version, must not overwrite the latest runtime cell. The serialized mutation
+path in `imports/api/sheets/index.js` applies the same guard before persistence.
+`imports/ui/metacell/runtime/ai-service.js` publishes accepted durable queue
+metadata back to `imports/api/sheets/server/compute.js`, which stores the
+accepted dependency token before persisting no-wait snapshots.
+
+`FormulaEngine.buildAsyncCellQueueMeta` keeps direct prompt dependencies in the
+durable job payload but builds the run token from the dependency collector's
+full snapshot. `computeSheetSnapshot` passes explicit target scope into formula
+evaluation so manual and force-refresh intent applies only to requested cells,
+not recursively evaluated upstream AI formulas.
+
+`imports/lib/formula-dependency-parser.js` owns explicit-mention tokenization
+and replacement. Formula evaluation in
+`imports/engine/formula-engine/mention-methods.js` must use exported parser
+operations rather than importing or recreating parser-private regex state.
 
 ## Generated And Local-Only Data
 

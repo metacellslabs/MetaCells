@@ -32,6 +32,18 @@ function getWorkbookCellSourceHash(workbook, sheetId, cellId) {
   return hashSourceText(getCellSourceText(cell));
 }
 
+function getWorkbookCellDependencyVersion(workbook, sheetId, cellId) {
+  const cell = getWorkbookCellRecord(workbook, sheetId, cellId);
+  if (!cell) return 0;
+  return Number(cell.dependencyVersion) || 0;
+}
+
+function getWorkbookCellDependencySignature(workbook, sheetId, cellId) {
+  const cell = getWorkbookCellRecord(workbook, sheetId, cellId);
+  if (!cell) return '';
+  return String(cell.dependencySignature || '');
+}
+
 export function buildCellRunToken(input = {}) {
   const source = input && typeof input === 'object' ? input : {};
   const workbook =
@@ -57,6 +69,16 @@ export function buildCellRunToken(input = {}) {
     (workbook && activeSheetId && sourceCellId
       ? getWorkbookCellSourceHash(workbook, activeSheetId, sourceCellId)
       : '');
+  const dependencyVersion =
+    Number(source.dependencyVersion) ||
+    (workbook && activeSheetId && sourceCellId
+      ? getWorkbookCellDependencyVersion(workbook, activeSheetId, sourceCellId)
+      : 0);
+  const dependencySignature =
+    String(source.dependencySignature || '').trim() ||
+    (workbook && activeSheetId && sourceCellId
+      ? getWorkbookCellDependencySignature(workbook, activeSheetId, sourceCellId)
+      : '');
 
   return {
     sheetDocumentId: String(source.sheetDocumentId || '').trim(),
@@ -64,6 +86,8 @@ export function buildCellRunToken(input = {}) {
     sourceCellId,
     sourceVersion,
     sourceHash,
+    dependencyVersion,
+    dependencySignature,
     runId: String(source.runId || source.requestId || '').trim(),
   };
 }
@@ -93,6 +117,16 @@ export function checkCellRunTokenForWorkbook(workbook, token, options = {}) {
     expected.sourceCellId,
   );
   const currentSourceHash = getWorkbookCellSourceHash(
+    workbook,
+    expected.activeSheetId,
+    expected.sourceCellId,
+  );
+  const currentDependencyVersion = getWorkbookCellDependencyVersion(
+    workbook,
+    expected.activeSheetId,
+    expected.sourceCellId,
+  );
+  const currentDependencySignature = getWorkbookCellDependencySignature(
     workbook,
     expected.activeSheetId,
     expected.sourceCellId,
@@ -146,6 +180,68 @@ export function checkCellRunTokenForWorkbook(workbook, token, options = {}) {
     };
   }
 
+  if (
+    expected.dependencySignature &&
+    currentDependencySignature !== expected.dependencySignature
+  ) {
+    if (
+      expected.dependencyVersion &&
+      currentDependencyVersion &&
+      currentDependencyVersion === expected.dependencyVersion
+    ) {
+      return {
+        current: true,
+        reason: 'dependency-version-match-after-signature-mismatch',
+        expectedSourceVersion: expected.sourceVersion,
+        currentSourceVersion,
+        expectedSourceHash: expected.sourceHash,
+        currentSourceHash,
+        expectedDependencyVersion: expected.dependencyVersion,
+        currentDependencyVersion,
+        expectedDependencySignature: expected.dependencySignature,
+        currentDependencySignature,
+        sourceSheetId: expected.activeSheetId,
+        sourceCellId: expected.sourceCellId,
+      };
+    }
+    return {
+      current: false,
+      reason: 'dependency-signature-mismatch',
+      expectedSourceVersion: expected.sourceVersion,
+      currentSourceVersion,
+      expectedSourceHash: expected.sourceHash,
+      currentSourceHash,
+      expectedDependencyVersion: expected.dependencyVersion,
+      currentDependencyVersion,
+      expectedDependencySignature: expected.dependencySignature,
+      currentDependencySignature,
+      sourceSheetId: expected.activeSheetId,
+      sourceCellId: expected.sourceCellId,
+    };
+  }
+
+  if (
+    expected.dependencyVersion &&
+    currentDependencyVersion &&
+    !expected.dependencySignature &&
+    currentDependencyVersion !== expected.dependencyVersion
+  ) {
+    return {
+      current: false,
+      reason: 'dependency-version-mismatch',
+      expectedSourceVersion: expected.sourceVersion,
+      currentSourceVersion,
+      expectedSourceHash: expected.sourceHash,
+      currentSourceHash,
+      expectedDependencyVersion: expected.dependencyVersion,
+      currentDependencyVersion,
+      expectedDependencySignature: expected.dependencySignature,
+      currentDependencySignature,
+      sourceSheetId: expected.activeSheetId,
+      sourceCellId: expected.sourceCellId,
+    };
+  }
+
   return {
     current: true,
     reason: 'source-token-match',
@@ -153,6 +249,10 @@ export function checkCellRunTokenForWorkbook(workbook, token, options = {}) {
     currentSourceVersion,
     expectedSourceHash: expected.sourceHash,
     currentSourceHash,
+    expectedDependencyVersion: expected.dependencyVersion,
+    currentDependencyVersion,
+    expectedDependencySignature: expected.dependencySignature,
+    currentDependencySignature,
     sourceSheetId: expected.activeSheetId,
     sourceCellId: expected.sourceCellId,
   };

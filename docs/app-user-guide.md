@@ -54,6 +54,16 @@ For report tabs, linked report inputs, file pickers, and operator-facing report 
 
 For reusable runtime formulas, package boundaries, mobile-ready automations, and Hub publishing preparation, see [NEWFORMULA](./learn/newformula.md).
 
+## Open And Export Excel Workbooks
+
+On the Create page, select **Open Excel** and choose a local `.xls` or `.xlsx` file. MetaCells opens the file as a new workbook, preserving supported worksheets, populated cells, formulas with cached results, number/date formats, basic fonts, alignment, fills, borders, and row/column sizes. The source Excel file and any workbook already open in MetaCells are not modified.
+
+Edit the imported workbook like any other MetaCells workbook. Supported spreadsheet formulas recalculate through the normal workbook runtime when referenced cells change. Excel-only formulas remain visible as authored formulas and keep their cached value when the file contains one, but they may show an error after a MetaCells recalculation.
+
+To download the edited workbook, open **Export** in the workbook footer and select **Download .xlsx**. Export uses the current local workbook snapshot and includes committed edits, worksheets, formulas and computed results, supported formats, and basic cell presentation. Report tabs are exported as worksheets with their report content in the first cell.
+
+Import limits are 20 MB per file, 100 worksheets, and 200,000 populated cells. VBA/macros, external data connections, charts, embedded images, comments, conditional formatting, sheet protection, and other Excel-only metadata are not executed or preserved. Merged ranges are flattened during import, and MetaCells reports that limitation after opening the file. Export is `.xlsx`; legacy `.xls` is accepted for import only.
+
 ## Formula Categories
 
 - Spreadsheet formulas: `SUM`, `AVERAGE`, `COUNT`, `IF`, `VLOOKUP`, `XLOOKUP`, `FILTER`, text helpers, date helpers, and similar deterministic calculations.
@@ -64,6 +74,20 @@ For reusable runtime formulas, package boundaries, mobile-ready automations, and
 The formula engine in `imports/engine` is the source of truth for parsing, dependency tracking, recompute, and formula definitions.
 
 ## Channels And Providers
+
+For workbooks explicitly using Runtime V2, an accepted calculation continues
+through dependent AI and formula cells after you close the browser tab. Reopen
+the workbook to read the current results. The server and background worker must
+remain running; closing an entire local runtime pauses background work. This
+behavior applies to supported V2 formulas and does not switch existing workbooks
+to V2 automatically.
+
+If a V2 AI request loses its response, the cell can show that the request may
+have completed and automatic retry is paused. Re-running unchanged inputs will
+not send that uncertain request again. Check the provider's request history
+before deliberately starting a new operation. A response already saved by
+MetaCells is reused during recovery; a late original response can still resolve
+the cell while its inputs remain unchanged.
 
 Channels connect workbook formulas and automations to external systems. Current connector definitions include Gmail, Google Drive, Instagram, LinkedIn, TikTok, X/Twitter, Reddit, Facebook, Telegram, GitHub, IMAP, OneDrive, SharePoint, Google Places, voice, cards, Shell, Claude Code, and provider-specific card integrations.
 

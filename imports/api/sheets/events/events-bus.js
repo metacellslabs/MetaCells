@@ -107,6 +107,7 @@ function normalizeWorkbookEvent(event) {
     formulaKind: String(source.formulaKind || ''),
     status: String(source.status || ''),
     channelLabel: String(source.channelLabel || '').trim(),
+    mutationPath: String(source.mutationPath || source.path || '').trim(),
     pendingCellIds: Array.isArray(source.pendingCellIds)
       ? source.pendingCellIds
           .map((cellId) => String(cellId || '').toUpperCase())
@@ -132,6 +133,60 @@ export function subscribeWorkbookEvents(listener) {
 export function publishWorkbookEvent(event) {
   const normalized = normalizeWorkbookEvent(event);
   if (!normalized.type || !normalized.sheetDocumentId) return normalized;
+  try {
+    const patchSummary = {};
+    Object.keys(normalized.cellPatchBySheet || {}).forEach((sheetId) => {
+      patchSummary[sheetId] = {};
+      const sheetPatch = normalized.cellPatchBySheet[sheetId] || {};
+      Object.keys(sheetPatch).forEach((cellId) => {
+        const patch = sheetPatch[cellId] || {};
+        const value = String(patch.value || patch.displayValue || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        patchSummary[sheetId][cellId] = {
+          state: String(patch.state || ''),
+          value: value.length > 180 ? `${value.slice(0, 177)}...` : value,
+          sourceVersion: Number(patch.sourceVersion || 0),
+          computedVersion: Number(patch.computedVersion || 0),
+          dependencyVersion: Number(patch.dependencyVersion || 0),
+          hasValuePayloadRef: !!patch.valuePayloadRef,
+          hasDisplayValuePayloadRef: !!patch.displayValuePayloadRef,
+        };
+      });
+    });
+    console.log(
+      JSON.stringify({
+        scope: 'workbook-ws-outbound',
+        event: 'publish',
+        at: new Date().toISOString(),
+        type: normalized.type,
+        sheetDocumentId: normalized.sheetDocumentId,
+        activeSheetId: normalized.activeSheetId,
+        debugTraceId: normalized.debugTraceId,
+        revision: normalized.revision,
+        documentRevision: normalized.documentRevision,
+        runtimeRevision: normalized.runtimeRevision,
+        sequence: normalized.sequence,
+        sourceCellId: normalized.sourceCellId,
+        formulaKind: normalized.formulaKind,
+        status: normalized.status,
+        mutationPath: normalized.mutationPath,
+        changedCellIds: normalized.changedCellIds,
+        pendingCellIds: normalized.pendingCellIds,
+        patchSummary,
+      }),
+    );
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        scope: 'workbook-ws-outbound',
+        event: 'log_error',
+        at: new Date().toISOString(),
+        sheetDocumentId: normalized.sheetDocumentId,
+        message: error && error.message ? error.message : String(error),
+      }),
+    );
+  }
   publishRuntimeEvent('workbook', normalized, {
     partitionKey: normalized.sheetDocumentId,
   });

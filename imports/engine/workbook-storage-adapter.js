@@ -1422,6 +1422,18 @@ export class WorkbookStorageAdapter {
     if (noComputedChange) {
       return;
     }
+    if (String(cell.value || '') !== nextValue) {
+      delete cell.valuePayloadRef;
+      if (isPlainObject(cell.runtime)) delete cell.runtime.valuePayloadRef;
+    }
+    if (String((cell.runtime && cell.runtime.displayValue) || '') !== nextDisplayValue) {
+      delete cell.displayValuePayloadRef;
+      delete cell.displayShort;
+      if (isPlainObject(cell.runtime)) {
+        delete cell.runtime.displayValuePayloadRef;
+        delete cell.runtime.displayShort;
+      }
+    }
     cell.value = nextValue;
     cell.runtime.value = cell.value;
     cell.runtime.displayValue = nextDisplayValue;
@@ -1646,7 +1658,22 @@ export class WorkbookStorageAdapter {
     if (generatedBy || hasSource || existing) {
       cell.generatedBy = generatedBy;
     }
-    cell.value = String(sourcePatch.value == null ? '' : sourcePatch.value);
+    var hasValuePatch = Object.prototype.hasOwnProperty.call(sourcePatch, 'value');
+    var hasDisplayValuePatch = Object.prototype.hasOwnProperty.call(
+      sourcePatch,
+      'displayValue',
+    );
+    var hasStatePatch = Object.prototype.hasOwnProperty.call(sourcePatch, 'state');
+    var hasErrorPatch = Object.prototype.hasOwnProperty.call(sourcePatch, 'error');
+    cell.value = String(
+      hasValuePatch
+        ? sourcePatch.value == null
+          ? ''
+          : sourcePatch.value
+        : cell.value == null
+          ? ''
+          : cell.value,
+    );
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'valuePayloadRef')) {
       cell.valuePayloadRef = isPlainObject(sourcePatch.valuePayloadRef)
         ? deepClone(sourcePatch.valuePayloadRef)
@@ -1658,9 +1685,11 @@ export class WorkbookStorageAdapter {
       cell.runtime = normalizeCellRuntimeValue(cell, cell.sourceType, cell.source);
     }
     cell.runtime.value = cell.value;
-    cell.runtime.displayValue = String(
-      sourcePatch.displayValue == null ? sourcePatch.value || '' : sourcePatch.displayValue,
-    );
+    cell.runtime.displayValue = hasDisplayValuePatch
+      ? String(sourcePatch.displayValue == null ? '' : sourcePatch.displayValue)
+      : hasValuePatch
+        ? String(sourcePatch.value == null ? '' : sourcePatch.value)
+        : String(cell.displayValue || cell.value || '');
     cell.displayValue = cell.runtime.displayValue;
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'displayShort')) {
       cell.displayShort = String(sourcePatch.displayShort || '');
@@ -1675,9 +1704,13 @@ export class WorkbookStorageAdapter {
     } else {
       delete cell.displayValuePayloadRef;
     }
-    cell.state = String(sourcePatch.state || '');
+    cell.state = hasStatePatch
+      ? String(sourcePatch.state || '')
+      : String(cell.state || (cell.runtime && cell.runtime.state) || '');
     cell.runtime.state = cell.state;
-    cell.runtime.error = String(sourcePatch.error || '');
+    cell.runtime.error = hasErrorPatch
+      ? String(sourcePatch.error || '')
+      : String((cell.runtime && cell.runtime.error) || cell.error || '');
     if (Object.prototype.hasOwnProperty.call(sourcePatch, 'sourceVersion')) {
       cell.sourceVersion = Number(sourcePatch.sourceVersion || 0);
     }
@@ -1747,9 +1780,12 @@ export class WorkbookStorageAdapter {
 
   clearCellDependencies(sheetId, cellId) {
     var graph = this.ensureDependencyGraph();
-    delete graph.byCell[makeDependencyGraphKey(sheetId, cellId)];
+    var key = makeDependencyGraphKey(sheetId, cellId);
+    if (!Object.prototype.hasOwnProperty.call(graph.byCell, key)) return false;
+    delete graph.byCell[key];
     this.rebuildReverseDependencyGraph();
     this.markDependencyGraphAuthoritative(false, 'source-changed');
+    return true;
   }
 
   getDependencyGraph() {

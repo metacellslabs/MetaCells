@@ -37,6 +37,11 @@ const QUEUE_META_KEYS = [
   'provider',
   'model',
   'aiProviderOverride',
+  'preparedCacheKey',
+  'preparedCacheKind',
+  'outputFormat',
+  'forceRefresh',
+  'refreshNonce',
 ];
 
 function asPlainObject(value) {

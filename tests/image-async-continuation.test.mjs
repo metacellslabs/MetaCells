@@ -7,6 +7,8 @@ import { invokeMethod } from '../lib/rpc.js';
 import { ASYNC_CONTINUATION_KIND, continueAsyncContinuationSuccess } from '../imports/api/async-continuations/index.js';
 import { buildAttachmentSourceValue, parseAttachmentSourceValue } from '../imports/api/artifacts/index.js';
 import { createEmptyWorkbook } from '../imports/engine/workbook-storage-adapter.js';
+import { encodeWorkbookForDocument } from '../imports/api/sheets/workbook-codec.js';
+import { Sheets } from '../imports/api/sheets/index.js';
 
 await import('../imports/api/ai/index.js');
 await import('../imports/api/sheets/index.js');
@@ -138,6 +140,114 @@ test('empty ASK continuation records an error instead of resolved empty content'
   assert.equal(a1.state, 'error');
   assert.equal(a1.value, '');
   assert.equal(a1.error, 'AI provider returned an empty response');
+});
+
+test('queued ASK result applies over stale raw runtime snapshot', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId = await invokeMethod(
+    'sheets.create',
+    'ASK result stale runtime snapshot',
+  );
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        B2: {
+          source: 'FocusPanda app for ADHD language learning',
+          value: 'FocusPanda app for ADHD language learning',
+          displayValue: 'FocusPanda app for ADHD language learning',
+          sourceType: 'raw',
+          state: 'resolved',
+          sourceVersion: 1,
+          computedVersion: 1,
+          dependencyVersion: 1,
+        },
+        B3: {
+          source: 'industry that serves startup: @B2',
+          sourceType: 'formula',
+          meta: {
+            ai: {
+              resultMode: 'value',
+            },
+          },
+          value: '',
+          displayValue: '',
+          state: 'stale',
+          sourceVersion: 2,
+          version: 2,
+          computedVersion: 0,
+          dependencyVersion: 0,
+          dependencySignature: '',
+        },
+      },
+    },
+  };
+
+  await invokeMethod('sheets.saveWorkbook', sheetDocumentId, workbook);
+
+  await Sheets.updateAsync(sheetDocumentId, {
+    $set: {
+      runtimeWorkbook: encodeWorkbookForDocument({
+        sheets: {
+          'sheet-1': {
+            cells: {
+              B3: {
+                source: '',
+                sourceType: 'raw',
+                meta: null,
+                value: '',
+                displayValue: '',
+                state: 'stale',
+                sourceVersion: 2,
+                version: 1,
+                computedVersion: 2,
+                dependencyVersion: 2,
+                dependencySignature: '',
+              },
+            },
+          },
+        },
+      }),
+      runtimeUpdatedAt: new Date(),
+    },
+  });
+
+  const applied = await continueAsyncContinuationSuccess(
+    ASYNC_CONTINUATION_KIND.WORKBOOK_CELL,
+    {
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'B3',
+      sourceVersion: 2,
+      preparedCacheKind: 'ask',
+      formulaKind: 'ask',
+    },
+    {
+      continuationKind: 'ai',
+      result: {
+        cacheKey: 'AI_CACHE:test-b3',
+        cacheKind: 'ask',
+        content: 'EdTech',
+      },
+    },
+  );
+
+  assert.equal(applied, true);
+
+  const saved = await invokeMethod('sheets.one', sheetDocumentId);
+  const b3 = saved?.workbook?.sheets?.['sheet-1']?.cells?.B3 || null;
+
+  assert.ok(b3);
+  assert.equal(b3.source, 'industry that serves startup: @B2');
+  assert.equal(b3.sourceType, 'formula');
+  assert.equal(b3.meta?.ai?.resultMode, 'value');
+  assert.equal(b3.state, 'resolved');
+  assert.equal(b3.value, 'EdTech');
+  assert.equal(b3.displayValue, 'EdTech');
 });
 
 test('virtual-formula AI attachment continuation persists final attachment without recompute drift', async () => {

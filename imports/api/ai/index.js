@@ -37,6 +37,7 @@ import {
   getJobsBackendKind,
   hydrateJobPayloadValue,
   registerJobHandler,
+  requeueDurableJob,
   waitForJobResult,
 } from '../jobs/index.js';
 import {
@@ -100,6 +101,7 @@ const AI_QUEUE_CONCURRENCY = 5;
 const AI_VIDEO_QUEUE_CONCURRENCY = 1;
 const AI_QUEUE_MAX_RETRIES = 3;
 const AI_QUEUE_RETRY_DELAY_MS = 750;
+const AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS = 60_000;
 const LTX_VIDEO_DATA_URI_MAX_ENCODED_BYTES = 7 * 1024 * 1024;
 const LOCAL_IMAGE_PROVIDER_WEBHOOK_ROUTE_PREFIX = '/api/providers/image-generator/webhook';
 const METACELLS_MEDIA_SERVER_WEBHOOK_ROUTE_PREFIX = '/api/providers/metacells-media-server/webhook';
@@ -130,6 +132,7 @@ const VIDEO_REFERENCE_IMAGE_MENTION_PATTERN =
   /^@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!([A-Za-z]+[0-9]+)$|^@([A-Za-z_][A-Za-z0-9_]*)$/i;
 
 let cachedModel = null;
+const aiChatEnqueueQueues = new Map();
 let aiQueueActiveCount = 0;
 var loadSheetDocumentStorageHook = null;
 var loadSheetDocumentOwnerUserIdHook = null;
@@ -1349,6 +1352,109 @@ export async function fetchTextProviderCompletion(messages, settingsContext, tim
     model,
     text,
   };
+}
+
+export async function executeRuntimeV2TextProviderOperation(input = {}) {
+  const messages = Array.isArray(input.messages) ? input.messages : [];
+  if (!messages.length) {
+    throw createNonRetryableJobError('Runtime V2 AI messages are required');
+  }
+  const settingsUserId = String(input.settingsUserId || '').trim();
+  const settingsContext = settingsUserId ? { userId: settingsUserId } : null;
+  const requestedOverride =
+    input.providerOverride && typeof input.providerOverride === 'object'
+      ? input.providerOverride
+      : null;
+  const providerOverride = requestedOverride
+    ? {
+        providerId: String(requestedOverride.providerId || '').trim(),
+        modelId: String(requestedOverride.modelId || '').trim(),
+      }
+    : null;
+  const provider = await getAIProviderForCapability(
+    'text2text',
+    providerOverride,
+    settingsContext,
+  );
+  assertProviderConfiguredForRequest(provider, 'text generation');
+  await assertBalanceAllowsProviderTask(settingsContext, provider);
+  const model = await fetchModelFromServer(providerOverride, settingsContext);
+  const supportsImageInput = providerSupportsImageInput(provider, model);
+  const effectiveMessages = supportsImageInput
+    ? await materializeMetaCellsArtifactImagesForProvider(messages)
+    : stripUnsupportedImageParts(messages);
+  const request = buildTextProviderRequest(provider, model, effectiveMessages);
+  if (typeof input.beforeProviderRequest !== 'function' || typeof input.recordProviderResponse !== 'function') {
+    throw createNonRetryableJobError('Runtime V2 AI invocation journal callbacks are required');
+  }
+  await input.beforeProviderRequest();
+  const response = await fetchAIProviderJson(request.requestUrl, {
+    method: 'POST',
+    headers: request.requestHeaders,
+    body: request.requestBody,
+    timeoutMs: Math.max(
+      1_000,
+      Number(input.timeoutMs) || AI_PROVIDER_FETCH_TIMEOUT_MS,
+    ),
+  });
+  if (!response.ok) {
+    const message = await readProviderError(
+      response,
+      `Runtime V2 AI provider request failed with HTTP ${response.status}`,
+    );
+    const rejected = response.status >= 400 && response.status < 500 && response.status !== 408;
+    const error = rejected && response.status !== 429
+      ? createNonRetryableJobError(message, { statusCode: response.status })
+      : new Error(message);
+    error.providerRequestRejected = rejected;
+    throw error;
+  }
+  const data = await response.json();
+  const text =
+    isNativeBedrockProvider(provider)
+      ? extractNovaResponseText(data)
+      : provider.type === AI_PROVIDER_TYPES.GEMINI
+        ? String(extractGeminiResponseText(data) || '').trim()
+        : String(extractChatCompletionText(data) || '').trim();
+  const result = {
+    content: text,
+    providerId: String(provider && provider.type ? provider.type : ''),
+    modelId: String(model || ''),
+  };
+  if (!text) {
+    await input.recordProviderResponse(result);
+    return result;
+  }
+  try {
+    await recordAIUsageAndDebit({
+      userId: settingsUserId,
+      provider,
+      modelId: model,
+      capabilityKey: 'text2text',
+      responseData: data,
+      jobId: String(input.jobId || '').trim(),
+      dedupeKey: String(input.idempotencyKey || '').trim(),
+      queueMeta: {
+        runtimeV2: true,
+        operationId: String(input.operationId || '').trim(),
+        tenantId: String(input.tenantId || '').trim(),
+        workspaceId: String(input.workspaceId || '').trim(),
+      },
+    });
+  } catch (billingError) {
+    log('runtime_v2.ai.billing_record.error', {
+      operationId: String(input.operationId || '').trim(),
+      provider: String(provider && provider.type ? provider.type : ''),
+      model,
+      message:
+        billingError && billingError.message
+          ? billingError.message
+          : String(billingError),
+    });
+  }
+  // Preserve usage accounting order, then journal before workbook application.
+  await input.recordProviderResponse(result);
+  return result;
 }
 
 async function fetchLocalVideoGeneratorTemplates(requestBaseUrl, requestHeaders, timeoutMs) {
@@ -3419,6 +3525,79 @@ function buildTaskKeyPayload(payload, queueMeta) {
   };
 }
 
+function collectPromptDependencyCellIds(dependencies, formulaEngine) {
+  const items = Array.isArray(dependencies) ? dependencies : [];
+  const cellIds = new Set();
+  items.forEach((dependency) => {
+    if (!dependency || typeof dependency !== 'object') return;
+    const kind = String(dependency.kind || '').trim().toLowerCase();
+    if (kind === 'cell') {
+      const cellId = String(dependency.cellId || '').trim().toUpperCase();
+      if (cellId) cellIds.add(cellId);
+      return;
+    }
+    if (kind !== 'region') return;
+    if (
+      !formulaEngine ||
+      typeof formulaEngine.enumerateRegionCellIds !== 'function'
+    ) {
+      return;
+    }
+    formulaEngine
+      .enumerateRegionCellIds(dependency.startCellId, dependency.endCellId)
+      .forEach((cellId) => {
+        const normalized = String(cellId || '').trim().toUpperCase();
+        if (normalized) cellIds.add(normalized);
+      });
+  });
+  return Array.from(cellIds);
+}
+
+async function findActiveAIJobForPromptDependencies(
+  queueMeta,
+  dependencies,
+  formulaEngine,
+) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (!meta || !meta.sheetDocumentId || !meta.activeSheetId) return null;
+  const sourceCellId = String(meta.sourceCellId || '').trim().toUpperCase();
+  const dependencyCellIds = collectPromptDependencyCellIds(
+    dependencies,
+    formulaEngine,
+  ).filter((cellId) => cellId && cellId !== sourceCellId);
+  if (!dependencyCellIds.length) return null;
+  const since = new Date(Date.now() - 60 * 60 * 1000);
+  try {
+    return await Jobs.findOneAsync(
+      {
+        type: 'ai.request_chat',
+        status: {
+          $in: [
+            JOB_STATUS.QUEUED,
+            JOB_STATUS.LEASED,
+            JOB_STATUS.RUNNING,
+            JOB_STATUS.RETRYING,
+          ],
+        },
+        'payload.queueMeta.sheetDocumentId': String(meta.sheetDocumentId || ''),
+        'payload.queueMeta.activeSheetId': String(meta.activeSheetId || ''),
+        'payload.queueMeta.sourceCellId': { $in: dependencyCellIds },
+        createdAt: { $gte: since },
+      },
+      { sort: { createdAt: -1 } },
+    );
+  } catch (error) {
+    if (
+      String(error && error.message).includes(
+        'Postgres database not connected',
+      )
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 function createTaskKey(type, payload, queueMeta) {
   const payloadText = JSON.stringify(buildTaskKeyPayload(payload, queueMeta));
   const payloadHash = createStablePayloadHash(payloadText);
@@ -3582,6 +3761,49 @@ function buildQueueMetaJobSelector(queueMeta) {
   return selector;
 }
 
+function buildAIChatEnqueueLockKey(queueMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
+  return (
+    String(meta.queueIdentity || '').trim() ||
+    [
+      String(meta.sheetDocumentId || '').trim(),
+      String(meta.activeSheetId || '').trim(),
+      String(meta.sourceCellId || '').trim().toUpperCase(),
+      String(meta.formulaKind || '').trim(),
+    ]
+      .filter(Boolean)
+      .join(':')
+  );
+}
+
+async function withAIChatEnqueueLock(queueMeta, fn) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (
+    !meta ||
+    !meta.sheetDocumentId ||
+    !meta.activeSheetId ||
+    !meta.sourceCellId ||
+    !meta.formulaKind
+  ) {
+    return typeof fn === 'function' ? fn() : null;
+  }
+  const key = buildAIChatEnqueueLockKey(meta);
+  if (!key) return typeof fn === 'function' ? fn() : null;
+  const previous = aiChatEnqueueQueues.get(key) || Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(() => (typeof fn === 'function' ? fn() : null));
+  aiChatEnqueueQueues.set(
+    key,
+    next.finally(() => {
+      if (aiChatEnqueueQueues.get(key) === next) {
+        aiChatEnqueueQueues.delete(key);
+      }
+    }),
+  );
+  return next;
+}
+
 function getJobQueueMetaSourceVersion(job) {
   const payload = job && job.payload && typeof job.payload === 'object'
     ? job.payload
@@ -3590,6 +3812,15 @@ function getJobQueueMetaSourceVersion(job) {
     ? payload.queueMeta
     : {};
   return Number(queueMeta.sourceVersion) || 0;
+}
+
+function getJobQueueMeta(job) {
+  const payload = job && job.payload && typeof job.payload === 'object'
+    ? job.payload
+    : {};
+  return payload.queueMeta && typeof payload.queueMeta === 'object'
+    ? payload.queueMeta
+    : {};
 }
 
 export function shouldSupersedeAIJobForSameCell(currentJob, newerJob) {
@@ -3835,6 +4066,19 @@ async function buildQueuedPayload(queueMeta) {
       promptTemplate,
       runtimeOptions,
     );
+    const activeDependencyJobPromise = findActiveAIJobForPromptDependencies(
+      queueMeta,
+      dependencies,
+      formulaEngine,
+    );
+    return Promise.resolve(activeDependencyJobPromise).then((activeDependencyJob) => {
+    if (activeDependencyJob) {
+      return {
+        blockedByDependencies: true,
+        blockedReason: 'Waiting for AI dependencies',
+        dependencies,
+      };
+    }
     if (!dependenciesResolved) {
       return {
         blockedByDependencies: true,
@@ -3848,6 +4092,16 @@ async function buildQueuedPayload(queueMeta) {
       {},
       runtimeOptions,
     );
+    if (
+      typeof formulaEngine.preparedAIPromptHasPendingDependency === 'function' &&
+      formulaEngine.preparedAIPromptHasPendingDependency(prepared)
+    ) {
+      return {
+        blockedByDependencies: true,
+        blockedReason: String(dependencyMessage || 'Waiting for dependencies').trim(),
+        dependencies,
+      };
+    }
     const buildUserContent = (text) =>
       aiService.buildUserMessageContent(text, prepared.userContent);
     const enrich = (messages) =>
@@ -3968,6 +4222,7 @@ async function buildQueuedPayload(queueMeta) {
         cachedContent: String(storageService.getCacheValue(cacheKey) || ''),
       };
     });
+    });
   });
 }
 
@@ -4037,7 +4292,12 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
         newerStatus: String(newerJob.status || ''),
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
       });
-      return normalizedFinalContent;
+      return buildJobResultEnvelope(normalizedFinalContent, {
+        reason: 'skip_stale_newer_job',
+        providerFetch: resultReason === 'provider_fetch',
+        appliedToSheet: false,
+        anomaly: true,
+      });
     }
   }
   if (debugTraceId) {
@@ -4077,6 +4337,17 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
           cacheKind: rebuiltPayloadMeta && rebuiltPayloadMeta.cacheKind
             ? String(rebuiltPayloadMeta.cacheKind)
           : '',
+          resultMeta:
+            options && options.resultMeta && typeof options.resultMeta === 'object'
+              ? {
+                  ...options.resultMeta,
+                  reason: resultReason,
+                  providerFetch: resultReason === 'provider_fetch',
+                }
+              : {
+                  reason: resultReason,
+                  providerFetch: resultReason === 'provider_fetch',
+                },
         },
       );
       if (hookResult === null || hookResult === false) {
@@ -4118,7 +4389,12 @@ async function applyTaskResult(task, rebuiltPayloadMeta, finalContent, options =
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
         sourceVersion: Number(task.queueMeta.sourceVersion) || 0,
       });
-      return normalizedFinalContent;
+      return buildJobResultEnvelope(normalizedFinalContent, {
+        reason: 'sheet_result_not_applied',
+        providerFetch: resultReason === 'provider_fetch',
+        appliedToSheet: false,
+        anomaly: true,
+      });
     }
     var latestWorkbook = null;
     try {
@@ -4262,7 +4538,45 @@ export function isInvalidResolvedCellText(value) {
     normalized === '[object Object]' ||
     normalized === '[object Promise]' ||
     normalized === '[object AsyncFunction]' ||
-    normalized === '[object Function]'
+    normalized === '[object Function]' ||
+    /^[\$€£]?\s*1[0-9]{12}$/.test(normalized)
+  );
+}
+
+function isScalarOnlyResolvedCellText(value) {
+  const normalized = String(value == null ? '' : value)
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!normalized) return false;
+  return /^[\$€£]?\s*-?\d[\d,\s]*(?:\.\d+)?\s*(?:%|percent)?$/i.test(normalized);
+}
+
+function isQueueMetaExpectingScalarResult(queueMeta) {
+  const promptText = String(
+    (queueMeta && (queueMeta.promptTemplate || queueMeta.sourceText)) || '',
+  ).toLowerCase();
+  return /\b(percentage|percent|market size|total market|how many|how much|count|number|amount|price|budget|revenue|cost|salary|score|rate|ratio|estimate|assess|asses)\b/.test(promptText);
+}
+
+function isQueueMetaExpectingDescriptiveResult(queueMeta) {
+  const promptText = String(
+    (queueMeta && (queueMeta.promptTemplate || queueMeta.sourceText)) || '',
+  ).toLowerCase();
+  if (!promptText || isQueueMetaExpectingScalarResult(queueMeta)) return false;
+  return /\b(describe|list|suggest|analy[sz]e|prepare|what are|top\s+\d|icps?|competitors?|benefits?|partnerships?|business plan|landing page|gtm|usecase|solution|industry)\b/.test(promptText);
+}
+
+function hasQueueMetaResultShapeContext(queueMeta) {
+  return !!String(
+    (queueMeta && (queueMeta.promptTemplate || queueMeta.sourceText)) || '',
+  ).trim();
+}
+
+export function isInvalidResolvedCellTextForQueueMeta(value, queueMeta) {
+  if (isInvalidResolvedCellText(value)) return true;
+  return (
+    isScalarOnlyResolvedCellText(value) &&
+    isQueueMetaExpectingDescriptiveResult(queueMeta)
   );
 }
 
@@ -4275,11 +4589,14 @@ export function isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta) {
 
 async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null, options = {}) {
   if (!queueMeta || queueMeta.forceRefresh === true) return false;
+  if (await isQueuedResolvedTaskDependencySignatureStale(queueMeta, options)) {
+    return false;
+  }
   const currentValue = String(
     await getResolvedSourceCellValue(queueMeta, options) || '',
   ).trim();
   if (!currentValue) return false;
-  if (isInvalidResolvedCellText(currentValue)) return false;
+  if (isInvalidResolvedCellTextForQueueMeta(currentValue, queueMeta)) return false;
   if (isResolvedValueOnlyPreparedPrompt(currentValue, payloadMeta)) return false;
   const attachment = parseAttachmentSourceValue(currentValue);
   if (attachment) {
@@ -4294,6 +4611,62 @@ async function shouldSkipQueuedResolvedTask(queueMeta, payloadMeta = null, optio
     return false;
   }
   return true;
+}
+
+async function isQueuedResolvedTaskDependencySignatureStale(queueMeta, options = {}) {
+  if (!queueMeta || !queueMeta.activeSheetId || !queueMeta.sourceCellId) {
+    return false;
+  }
+  const workbookData = await loadWorkbookForQueueMeta(queueMeta, options);
+  if (!workbookData) return false;
+  const sourceCell = getWorkbookCellRecord(
+    workbookData,
+    String(queueMeta.activeSheetId || ''),
+    String(queueMeta.sourceCellId || '').toUpperCase(),
+  );
+  const signatureText = String(
+    sourceCell && sourceCell.dependencySignature
+      ? sourceCell.dependencySignature
+      : '',
+  ).trim();
+  if (!signatureText) return false;
+  let signature = null;
+  try {
+    signature = JSON.parse(signatureText);
+  } catch (_error) {
+    return false;
+  }
+  const cells = Array.isArray(signature && signature.cells)
+    ? signature.cells
+    : [];
+  for (let index = 0; index < cells.length; index += 1) {
+    const dep = cells[index] || {};
+    const depSheetId = String(dep.sheetId || '').trim();
+    const depCellId = String(dep.cellId || '').trim().toUpperCase();
+    if (!depSheetId || !depCellId) continue;
+    const current = getWorkbookCellRecord(workbookData, depSheetId, depCellId);
+    if (!current) return true;
+    if (
+      Number(dep.sourceVersion) &&
+      Number(dep.sourceVersion) !==
+        (Number(current.sourceVersion) || Number(current.version) || 0)
+    ) {
+      return true;
+    }
+    if (
+      Number(dep.computedVersion) &&
+      Number(dep.computedVersion) !== (Number(current.computedVersion) || 0)
+    ) {
+      return true;
+    }
+    if (
+      Number(dep.dependencyVersion) &&
+      Number(dep.dependencyVersion) !== (Number(current.dependencyVersion) || 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function getQueuedTaskDependencyBlock(queueMeta) {
@@ -4481,6 +4854,54 @@ function normalizeQueueMeta(queueMeta) {
     dependencies: normalizeTaskDependencies(queueMeta.dependencies),
     workbookSnapshot: normalizedSheetDocumentId ? null : queueMeta.workbookSnapshot,
   };
+}
+
+function isSheetAIFormulaQueueMeta(queueMeta) {
+  const kind = String(queueMeta && queueMeta.formulaKind || '').trim().toLowerCase();
+  return [
+    FORMULA_RESULT_KINDS.ASK,
+    FORMULA_RESULT_KINDS.LIST,
+    FORMULA_RESULT_KINDS.TABLE,
+    'person',
+  ].includes(kind);
+}
+
+function mergePreparedPayloadMetaIntoQueueMeta(queueMeta, preparedPayloadMeta) {
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const prepared =
+    preparedPayloadMeta && typeof preparedPayloadMeta === 'object'
+      ? preparedPayloadMeta
+      : null;
+  if (!meta || !prepared) return meta;
+  return normalizeQueueMeta({
+    ...meta,
+    dependencies: normalizeTaskDependencies(prepared.dependencies),
+    preparedCacheKey: String(prepared.cacheKey || meta.preparedCacheKey || '').trim(),
+    preparedCacheKind: String(prepared.cacheKind || meta.preparedCacheKind || '').trim(),
+    outputFormat: String(prepared.outputFormat || meta.outputFormat || '').trim(),
+    websiteContextArtifacts:
+      prepared.websiteContextArtifacts || meta.websiteContextArtifacts,
+  });
+}
+
+async function persistTaskPreparedPayload(task) {
+  if (!task || !task._id) return;
+  try {
+    await Jobs.updateAsync(String(task._id), {
+      $set: {
+        payload: {
+          ...(task.payload && typeof task.payload === 'object' ? task.payload : {}),
+          queueMeta: task.queueMeta || null,
+        },
+        updatedAt: new Date(),
+      },
+    });
+  } catch (error) {
+    log('method.ai.requestChat.persist_prepared_payload.error', {
+      jobId: String(task._id || ''),
+      message: error && error.message ? error.message : String(error),
+    });
+  }
 }
 
 function normalizeVideoReferenceImage(referenceImage) {
@@ -4793,15 +5214,91 @@ async function findLatestActiveJobForQueueMeta(queueMeta, excludeJobId = '') {
       limit: 1,
       fields: {
         _id: 1,
+        type: 1,
         dedupeKey: 1,
         status: 1,
         attempts: 1,
+        payload: 1,
         createdAt: 1,
         updatedAt: 1,
       },
     },
   ).fetchAsync();
   return Array.isArray(rows) && rows.length ? rows[0] : null;
+}
+
+function getJobDateMs(value) {
+  if (!value) return 0;
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isFinite(time) ? time : 0;
+  }
+  if (value && typeof value === 'object') {
+    const metacellsDate = String(value.__metacellsDate || '').trim();
+    if (metacellsDate) {
+      const time = Date.parse(metacellsDate);
+      return Number.isFinite(time) ? time : 0;
+    }
+  }
+  const time = Date.parse(String(value || ''));
+  return Number.isFinite(time) ? time : 0;
+}
+
+export function isStaleQueuedAIChatJob(activeJob, nowMs = Date.now()) {
+  if (!activeJob || !activeJob._id) return false;
+  const status = String(activeJob.status || '').trim().toLowerCase();
+  if (status !== JOB_STATUS.QUEUED) return false;
+  if (Number(activeJob.attempts) > 0) return false;
+  const updatedMs =
+    getJobDateMs(activeJob.updatedAt) || getJobDateMs(activeJob.createdAt);
+  if (!updatedMs) return false;
+  const staleQueuedMs = Math.max(
+    60_000,
+    parseInt(process.env.METACELLS_AI_STALE_QUEUED_REPUBLISH_MS, 10) ||
+      2 * 60_000,
+  );
+  return Number(nowMs) - updatedMs >= staleQueuedMs;
+}
+
+export function shouldReuseActiveAIChatJobForSameCell(
+  activeJob,
+  nextDedupeKey,
+  queueMeta,
+) {
+  if (!activeJob || !activeJob._id) return false;
+  const status = String(activeJob.status || '').trim().toLowerCase();
+  if (status === JOB_STATUS.RETRYING) return false;
+  if (isStaleQueuedAIChatJob(activeJob)) return false;
+
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  const requiresPreparedCacheMatch = isSheetAIFormulaQueueMeta(meta);
+  if (requiresPreparedCacheMatch) {
+    const nextPreparedCacheKey = String(meta.preparedCacheKey || '').trim();
+    if (!nextPreparedCacheKey) return false;
+    const activePreparedCacheKey = String(
+      getJobQueueMeta(activeJob).preparedCacheKey || '',
+    ).trim();
+    if (!activePreparedCacheKey || activePreparedCacheKey !== nextPreparedCacheKey) {
+      return false;
+    }
+  }
+
+  const activeDedupeKey = String(activeJob.dedupeKey || '').trim();
+  const normalizedNextDedupeKey = String(nextDedupeKey || '').trim();
+  if (
+    activeDedupeKey &&
+    normalizedNextDedupeKey &&
+    activeDedupeKey === normalizedNextDedupeKey
+  ) {
+    return true;
+  }
+
+  const activeSourceVersion = getJobQueueMetaSourceVersion(activeJob);
+  const nextSourceVersion = Number(meta.sourceVersion) || 0;
+  if (activeSourceVersion && nextSourceVersion) {
+    return activeSourceVersion >= nextSourceVersion;
+  }
+  return true;
 }
 
 async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
@@ -4841,10 +5338,11 @@ async function cancelSupersededActiveJobs(queueMeta, keepDedupeKey = '') {
         status: JOB_STATUS.CANCELLED,
         updatedAt: cancelledAt,
         completedAt: cancelledAt,
-        lastError: 'Superseded by newer AI job for the same source cell',
         lockUntil: null,
+        cancellationReason: 'superseded_by_newer_ai_job',
       },
       $unset: {
+        lastError: '',
         leaseTimeoutMs: '',
         heartbeatIntervalMs: '',
         lockToken: '',
@@ -4888,6 +5386,306 @@ async function findReusableCompletedAIChatJobByDedupeKey(dedupeKey) {
   );
   if (!job || isInvalidCompletedSheetAIJob(job)) return null;
   return job;
+}
+
+export function isCompletedAIChatJobReusableForQueueMeta(job, queueMeta) {
+  if (!job || typeof job !== 'object') return false;
+  if (String(job.type || '') !== 'ai.request_chat') return false;
+  if (String(job.status || '').trim() !== JOB_STATUS.COMPLETED) return false;
+  if (isInvalidCompletedSheetAIJob(job)) return false;
+  const meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : null;
+  if (!meta || meta.forceRefresh === true || meta.manualTriggerAI === true) {
+    return false;
+  }
+  if (String(meta.triggeredBy || '').trim().toLowerCase() === 'user') {
+    return false;
+  }
+  if (isSheetAIFormulaQueueMeta(meta)) {
+    const nextPreparedCacheKey = String(meta.preparedCacheKey || '').trim();
+    if (!nextPreparedCacheKey) return false;
+    const jobPreparedCacheKey = String(
+      getJobQueueMeta(job).preparedCacheKey || '',
+    ).trim();
+    if (!jobPreparedCacheKey || jobPreparedCacheKey !== nextPreparedCacheKey) {
+      return false;
+    }
+  }
+  const jobSourceVersion = getJobQueueMetaSourceVersion(job);
+  const nextSourceVersion = Number(meta.sourceVersion) || 0;
+  if (jobSourceVersion && nextSourceVersion) {
+    return jobSourceVersion >= nextSourceVersion;
+  }
+  return false;
+}
+
+async function findReusableCompletedAIChatJobByQueueMeta(queueMeta) {
+  const selector = buildQueueMetaJobSelector(queueMeta);
+  if (!selector) return null;
+  const rows = await Jobs.find(
+    {
+      ...selector,
+      status: JOB_STATUS.COMPLETED,
+    },
+    {
+      sort: { completedAt: -1, updatedAt: -1, createdAt: -1 },
+      limit: 20,
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+      },
+    },
+  ).fetchAsync();
+  if (!Array.isArray(rows) || !rows.length) return null;
+  return rows.find((row) =>
+    isCompletedAIChatJobReusableForQueueMeta(row, queueMeta),
+  ) || null;
+}
+
+export function isRecentFailedAIChatJobReusable(
+  job,
+  dedupeKey,
+  now = new Date(),
+  cooldownMs = AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS,
+) {
+  if (!job || typeof job !== 'object') return false;
+  const normalizedDedupeKey = String(dedupeKey || '').trim();
+  if (!normalizedDedupeKey) return false;
+  if (String(job.type || '') !== 'ai.request_chat') return false;
+  if (String(job.dedupeKey || '').trim() !== normalizedDedupeKey) return false;
+  if (String(job.status || '').trim() !== JOB_STATUS.FAILED) return false;
+  const reference =
+    job.updatedAt instanceof Date
+      ? job.updatedAt
+      : job.completedAt instanceof Date
+        ? job.completedAt
+        : job.createdAt instanceof Date
+          ? job.createdAt
+          : null;
+  if (!reference) return false;
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const ageMs = nowMs - reference.getTime();
+  return ageMs >= 0 && ageMs < Math.max(0, Number(cooldownMs) || 0);
+}
+
+async function findRecentFailedAIChatJobByDedupeKey(dedupeKey) {
+  const normalizedDedupeKey = String(dedupeKey || '').trim();
+  if (!normalizedDedupeKey) return null;
+  const cutoff = new Date(Date.now() - AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS);
+  const job = await Jobs.findOneAsync(
+    {
+      type: 'ai.request_chat',
+      dedupeKey: normalizedDedupeKey,
+      status: JOB_STATUS.FAILED,
+      updatedAt: { $gte: cutoff },
+    },
+    {
+      sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+        lastError: 1,
+      },
+    },
+  );
+  return isRecentFailedAIChatJobReusable(job, normalizedDedupeKey)
+    ? job
+    : null;
+}
+
+export function isRecentAIChatRetryJobReusable(
+  job,
+  baseDedupeKey,
+  now = new Date(),
+  cooldownMs = AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS,
+) {
+  if (!job || typeof job !== 'object') return false;
+  const normalizedBaseDedupeKey = String(baseDedupeKey || '').trim();
+  if (!normalizedBaseDedupeKey) return false;
+  if (String(job.type || '') !== 'ai.request_chat') return false;
+  const retryPrefix = `${normalizedBaseDedupeKey}:retry:`;
+  if (!String(job.dedupeKey || '').trim().startsWith(retryPrefix)) return false;
+  if (
+    ![
+      JOB_STATUS.QUEUED,
+      JOB_STATUS.LEASED,
+      JOB_STATUS.RUNNING,
+      JOB_STATUS.RETRYING,
+      JOB_STATUS.FAILED,
+    ].includes(String(job.status || '').trim())
+  ) {
+    return false;
+  }
+  const reference =
+    job.updatedAt instanceof Date
+      ? job.updatedAt
+      : job.completedAt instanceof Date
+        ? job.completedAt
+        : job.createdAt instanceof Date
+          ? job.createdAt
+          : null;
+  if (!reference) return false;
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const ageMs = nowMs - reference.getTime();
+  return ageMs >= 0 && ageMs < Math.max(0, Number(cooldownMs) || 0);
+}
+
+export function isRecentWaitingDependenciesAIChatRetryJobReusable(
+  job,
+  baseDedupeKey,
+  now = new Date(),
+  cooldownMs = AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS,
+) {
+  if (!isWaitingDependenciesCompletedSheetAIJob(job)) return false;
+  const normalizedBaseDedupeKey = String(baseDedupeKey || '').trim();
+  if (!normalizedBaseDedupeKey) return false;
+  if (String(job.type || '') !== 'ai.request_chat') return false;
+  const retryPrefix = `${normalizedBaseDedupeKey}:retry:`;
+  if (!String(job.dedupeKey || '').trim().startsWith(retryPrefix)) return false;
+  const reference =
+    job.updatedAt instanceof Date
+      ? job.updatedAt
+      : job.completedAt instanceof Date
+        ? job.completedAt
+        : job.createdAt instanceof Date
+          ? job.createdAt
+          : null;
+  if (!reference) return false;
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const ageMs = nowMs - reference.getTime();
+  return ageMs >= 0 && ageMs < Math.max(0, Number(cooldownMs) || 0);
+}
+
+async function findRecentAIChatRetryJobByBaseDedupeKey(baseDedupeKey) {
+  const normalizedBaseDedupeKey = String(baseDedupeKey || '').trim();
+  if (!normalizedBaseDedupeKey) return null;
+  const cutoff = new Date(Date.now() - AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS);
+  const rows = await Jobs.find(
+    {
+      type: 'ai.request_chat',
+      status: {
+        $in: [
+          JOB_STATUS.QUEUED,
+          JOB_STATUS.LEASED,
+          JOB_STATUS.RUNNING,
+          JOB_STATUS.RETRYING,
+          JOB_STATUS.FAILED,
+        ],
+      },
+      updatedAt: { $gte: cutoff },
+    },
+    {
+      sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
+      limit: 100,
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+        lastError: 1,
+      },
+    },
+  ).fetchAsync();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (isRecentAIChatRetryJobReusable(rows[i], normalizedBaseDedupeKey)) {
+      return rows[i];
+    }
+  }
+  return null;
+}
+
+async function findRecentWaitingDependenciesAIChatRetryJobByBaseDedupeKey(baseDedupeKey) {
+  const normalizedBaseDedupeKey = String(baseDedupeKey || '').trim();
+  if (!normalizedBaseDedupeKey) return null;
+  const cutoff = new Date(Date.now() - AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS);
+  const rows = await Jobs.find(
+    {
+      type: 'ai.request_chat',
+      status: JOB_STATUS.COMPLETED,
+      updatedAt: { $gte: cutoff },
+    },
+    {
+      sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
+      limit: 100,
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+      },
+    },
+  ).fetchAsync();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (
+      isRecentWaitingDependenciesAIChatRetryJobReusable(
+        rows[i],
+        normalizedBaseDedupeKey,
+      )
+    ) {
+      return rows[i];
+    }
+  }
+  return null;
+}
+
+async function findRecentWaitingDependenciesAIChatJobByQueueMeta(queueMeta) {
+  const selector = buildQueueMetaJobSelector(queueMeta);
+  if (!selector) return null;
+  const cutoff = new Date(Date.now() - AI_CHAT_FAILED_DEDUPE_COOLDOWN_MS);
+  const rows = await Jobs.find(
+    {
+      ...selector,
+      status: JOB_STATUS.COMPLETED,
+      updatedAt: { $gte: cutoff },
+    },
+    {
+      sort: { updatedAt: -1, completedAt: -1, createdAt: -1 },
+      limit: 20,
+      fields: {
+        _id: 1,
+        type: 1,
+        status: 1,
+        payload: 1,
+        dedupeKey: 1,
+        result: 1,
+        resultMeta: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        completedAt: 1,
+      },
+    },
+  ).fetchAsync();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (isWaitingDependenciesCompletedSheetAIJob(rows[i])) return rows[i];
+  }
+  return null;
 }
 
 async function drainQueue() {
@@ -5404,27 +6202,19 @@ async function runAIChatJob(job) {
 
   if (task.queueMeta) {
     let newerJob = null;
-    if (fastPreparedSheetAI) {
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.superseded_check.skipped_prepared',
-        jobStartedAt,
-      );
-    } else {
-      const supersededStartedAt = Date.now();
-      newerJob = await findNewerQueuedJobForQueueIdentity(job, task.queueMeta);
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.superseded_check.done',
-        jobStartedAt,
-        {
-          elapsedMs: Date.now() - jobStartedAt,
-          phaseMs: Date.now() - supersededStartedAt,
-        },
-      );
-    }
+    const supersededStartedAt = Date.now();
+    newerJob = await findNewerQueuedJobForQueueIdentity(job, task.queueMeta);
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.superseded_check.done',
+      jobStartedAt,
+      {
+        elapsedMs: Date.now() - jobStartedAt,
+        phaseMs: Date.now() - supersededStartedAt,
+        prepared: fastPreparedSheetAI ? 1 : 0,
+      },
+    );
     if (newerJob) {
       log('method.ai.requestChat.skip_superseded', {
         jobId: String(task._id || ''),
@@ -5441,31 +6231,23 @@ async function runAIChatJob(job) {
       });
     }
     let olderActiveJob = null;
-    if (fastPreparedSheetAI) {
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.older_active_check.skipped_prepared',
-        jobStartedAt,
-      );
-    } else {
-      const olderActiveStartedAt = Date.now();
-      olderActiveJob = await findLatestActiveJobForQueueMeta(
-        task.queueMeta,
-        task._id,
-      );
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.older_active_check.done',
-        jobStartedAt,
-        {
-          elapsedMs: Date.now() - jobStartedAt,
-          phaseMs: Date.now() - olderActiveStartedAt,
-          found: olderActiveJob ? 1 : 0,
-        },
-      );
-    }
+    const olderActiveStartedAt = Date.now();
+    olderActiveJob = await findLatestActiveJobForQueueMeta(
+      task.queueMeta,
+      task._id,
+    );
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.older_active_check.done',
+      jobStartedAt,
+      {
+        elapsedMs: Date.now() - jobStartedAt,
+        phaseMs: Date.now() - olderActiveStartedAt,
+        found: olderActiveJob ? 1 : 0,
+        prepared: fastPreparedSheetAI ? 1 : 0,
+      },
+    );
     if (
       olderActiveJob &&
       olderActiveJob.createdAt &&
@@ -5479,37 +6261,32 @@ async function runAIChatJob(job) {
         sourceCellId: String(task.queueMeta.sourceCellId || '').toUpperCase(),
         status: String(olderActiveJob.status || ''),
       });
-      return deferJobExecution(2000, 'waiting for active duplicate AI job');
+      return deferJobExecution(5000, 'waiting for active duplicate AI job');
     }
     let dependencyBlock = null;
-    if (!fastPreparedSheetAI) {
-      const dependencyStartedAt = Date.now();
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.dependency_check.start',
-        jobStartedAt,
-      );
-      dependencyBlock = await getQueuedTaskDependencyBlock(task.queueMeta);
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.dependency_check.done',
-        jobStartedAt,
-        {
-          elapsedMs: Date.now() - jobStartedAt,
-          phaseMs: Date.now() - dependencyStartedAt,
-          blocked: dependencyBlock ? 1 : 0,
-        },
-      );
-    } else {
-      recordAIJobPreflightStep(
-        providerTraceId,
-        task,
-        'preflight.dependency_check.skipped_prepared',
-        jobStartedAt,
-      );
-    }
+    const dependencyStartedAt = Date.now();
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.dependency_check.start',
+      jobStartedAt,
+      {
+        prepared: fastPreparedSheetAI ? 1 : 0,
+      },
+    );
+    dependencyBlock = await getQueuedTaskDependencyBlock(task.queueMeta);
+    recordAIJobPreflightStep(
+      providerTraceId,
+      task,
+      'preflight.dependency_check.done',
+      jobStartedAt,
+      {
+        elapsedMs: Date.now() - jobStartedAt,
+        phaseMs: Date.now() - dependencyStartedAt,
+        blocked: dependencyBlock ? 1 : 0,
+        prepared: fastPreparedSheetAI ? 1 : 0,
+      },
+    );
     if (dependencyBlock) {
       task.queueMeta = {
         ...task.queueMeta,
@@ -5525,6 +6302,8 @@ async function runAIChatJob(job) {
         reason: 'waiting_dependencies',
         providerFetch: false,
         skipped: true,
+        dependencies: dependencyBlock.dependencies,
+        message: String(dependencyBlock.reason || 'Waiting for dependencies'),
       });
     }
     if (preparedPayloadMeta) {
@@ -5574,6 +6353,8 @@ async function runAIChatJob(job) {
           reason: 'waiting_dependencies',
           providerFetch: false,
           skipped: true,
+          dependencies: rebuilt.dependencies,
+          message: String(rebuilt.blockedReason || 'Waiting for dependencies'),
         });
       }
       if (rebuilt && Array.isArray(rebuilt.messages) && rebuilt.messages.length) {
@@ -5584,10 +6365,8 @@ async function runAIChatJob(job) {
             content: message.content,
           })),
         };
-        task.queueMeta = {
-          ...task.queueMeta,
-          dependencies: rebuilt.dependencies,
-        };
+        task.queueMeta = mergePreparedPayloadMetaIntoQueueMeta(task.queueMeta, rebuilt);
+        await persistTaskPreparedPayload(task);
       }
     }
   }
@@ -5609,50 +6388,45 @@ async function runAIChatJob(job) {
     });
   }
 
-  if (fastPreparedSheetAI) {
-    recordAIJobPreflightStep(
-      providerTraceId,
-      task,
-      'preflight.skip_resolved.skipped_prepared',
-      jobStartedAt,
-    );
-  } else {
-    const skipResolvedStartedAt = Date.now();
-    recordAIJobPreflightStep(
-      providerTraceId,
-      task,
-      'preflight.skip_resolved.start',
-      jobStartedAt,
-    );
-    const skipResolved = await shouldSkipQueuedResolvedTask(
-      task.queueMeta,
-      rebuiltPayloadMeta,
-    );
-    recordAIJobPreflightStep(
-      providerTraceId,
-      task,
-      'preflight.skip_resolved.done',
-      jobStartedAt,
-      {
-        elapsedMs: Date.now() - jobStartedAt,
-        phaseMs: Date.now() - skipResolvedStartedAt,
-        skipped: skipResolved ? 1 : 0,
-      },
-    );
-    if (skipResolved) {
-      const currentValue = await getResolvedSourceCellValue(task.queueMeta);
-      log('method.ai.requestChat.skip_resolved', {
-        workbook: String(task.queueMeta?.sheetDocumentId || ''),
-        sheet: String(task.queueMeta?.activeSheetId || ''),
-        cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
-        why: String(task.queueMeta?.triggerReason || ''),
-        who: String(task.queueMeta?.triggeredBy || ''),
-      });
-      return buildJobResultEnvelope(currentValue, {
-        reason: 'skip_resolved',
-        providerFetch: false,
-      });
-    }
+  const skipResolvedStartedAt = Date.now();
+  recordAIJobPreflightStep(
+    providerTraceId,
+    task,
+    'preflight.skip_resolved.start',
+    jobStartedAt,
+    {
+      prepared: fastPreparedSheetAI ? 1 : 0,
+    },
+  );
+  const skipResolved = await shouldSkipQueuedResolvedTask(
+    task.queueMeta,
+    rebuiltPayloadMeta,
+  );
+  recordAIJobPreflightStep(
+    providerTraceId,
+    task,
+    'preflight.skip_resolved.done',
+    jobStartedAt,
+    {
+      elapsedMs: Date.now() - jobStartedAt,
+      phaseMs: Date.now() - skipResolvedStartedAt,
+      skipped: skipResolved ? 1 : 0,
+      prepared: fastPreparedSheetAI ? 1 : 0,
+    },
+  );
+  if (skipResolved) {
+    const currentValue = await getResolvedSourceCellValue(task.queueMeta);
+    log('method.ai.requestChat.skip_resolved', {
+      workbook: String(task.queueMeta?.sheetDocumentId || ''),
+      sheet: String(task.queueMeta?.activeSheetId || ''),
+      cell: String(task.queueMeta?.sourceCellId || '').toUpperCase(),
+      why: String(task.queueMeta?.triggerReason || ''),
+      who: String(task.queueMeta?.triggeredBy || ''),
+    });
+    return buildJobResultEnvelope(currentValue, {
+      reason: 'skip_resolved',
+      providerFetch: false,
+    });
   }
 
   try {
@@ -7441,7 +8215,50 @@ registerJobHandler('ai.create_content', {
 });
 
 async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
-  const normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  let normalizedMeta = normalizeQueueMeta(queueMeta || null);
+  if (
+    normalizedMeta &&
+    isSheetAIFormulaQueueMeta(normalizedMeta) &&
+    normalizedMeta.sheetDocumentId &&
+    normalizedMeta.activeSheetId &&
+    normalizedMeta.sourceCellId &&
+    !String(normalizedMeta.preparedCacheKey || '').trim()
+  ) {
+    try {
+      const preparedForReuse = await buildQueuedPayload(normalizedMeta);
+      if (
+        preparedForReuse &&
+        !preparedForReuse.blockedByDependencies &&
+        Array.isArray(preparedForReuse.messages) &&
+        preparedForReuse.messages.length
+      ) {
+        normalizedMeta = mergePreparedPayloadMetaIntoQueueMeta(
+          normalizedMeta,
+          preparedForReuse,
+        );
+      }
+    } catch (error) {
+      log('method.ai.requestChat.prepare_reuse_context.error', {
+        sourceCellId: String(normalizedMeta.sourceCellId || '').toUpperCase(),
+        message: error && error.message ? error.message : String(error),
+      });
+    }
+  }
+  if (
+    !(options && options._skipEnqueueLock) &&
+    normalizedMeta &&
+    normalizedMeta.sheetDocumentId &&
+    normalizedMeta.activeSheetId &&
+    normalizedMeta.sourceCellId &&
+    normalizedMeta.formulaKind
+  ) {
+    return withAIChatEnqueueLock(normalizedMeta, () =>
+      enqueueAIChatRequestJob(messages, normalizedMeta, {
+        ...(options && typeof options === 'object' ? options : {}),
+        _skipEnqueueLock: true,
+      }),
+    );
+  }
   const requestedStalePolicy = String(
     options && options.stalePolicy ? options.stalePolicy : '',
   ).trim();
@@ -7469,24 +8286,56 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
   const formulaKind = String(normalizedMeta?.formulaKind || '');
   const canReuseActiveJob =
     normalizedMeta &&
-    normalizedMeta.forceRefresh !== true &&
     formulaKind !== 'channel-batch';
   if (canReuseActiveJob) {
     const activeJob = await findLatestActiveJobForQueueMeta(normalizedMeta);
-    if (
-      activeJob &&
-      activeJob._id &&
-      String(activeJob.dedupeKey || '').trim() === dedupeKey &&
-      String(activeJob.status || '').trim().toLowerCase() !== JOB_STATUS.RETRYING
-    ) {
+    if (isStaleQueuedAIChatJob(activeJob)) {
+      const republishedJob = await requeueDurableJob(
+        activeJob,
+        'Republished stale queued AI job',
+      );
+      log('method.ai.requestChat.republish_stale_queued', {
+        jobId: String(activeJob._id || ''),
+        dedupeKey: String(activeJob.dedupeKey || ''),
+        nextDedupeKey: String(dedupeKey || ''),
+        status: String(activeJob.status || ''),
+        sourceCellId: String(normalizedMeta.sourceCellId || '').toUpperCase(),
+        sourceVersion: Number(normalizedMeta.sourceVersion) || 0,
+      });
+      return republishedJob || activeJob;
+    }
+    if (shouldReuseActiveAIChatJobForSameCell(activeJob, dedupeKey, normalizedMeta)) {
       log('method.ai.requestChat.reuse_active', {
         jobId: String(activeJob._id || ''),
         dedupeKey: String(activeJob.dedupeKey || ''),
+        nextDedupeKey: String(dedupeKey || ''),
         status: String(activeJob.status || ''),
         attempts: Number(activeJob.attempts) || 0,
         sourceCellId: String(normalizedMeta.sourceCellId || '').toUpperCase(),
+        sourceVersion: Number(normalizedMeta.sourceVersion) || 0,
       });
       return activeJob;
+    }
+  }
+  if (
+    normalizedMeta &&
+    normalizedMeta.forceRefresh !== true &&
+    normalizedMeta.manualTriggerAI !== true &&
+    String(normalizedMeta.triggeredBy || '').trim().toLowerCase() !== 'user'
+  ) {
+    const dependencyBlock = await getQueuedTaskDependencyBlock(normalizedMeta);
+    if (dependencyBlock) {
+      const recentWaitingDependenciesJob =
+        await findRecentWaitingDependenciesAIChatJobByQueueMeta(normalizedMeta);
+      if (recentWaitingDependenciesJob && recentWaitingDependenciesJob._id) {
+        log('method.ai.requestChat.reuse_same_cell_waiting_dependencies', {
+          jobId: String(recentWaitingDependenciesJob._id || ''),
+          dedupeKey: String(recentWaitingDependenciesJob.dedupeKey || ''),
+          nextDedupeKey: dedupeKey,
+          sourceCellId: String(normalizedMeta.sourceCellId || '').toUpperCase(),
+        });
+        return recentWaitingDependenciesJob;
+      }
     }
   }
   const existingExact = await Jobs.findOneAsync({
@@ -7502,12 +8351,42 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
     },
   });
   if (existingExact && existingExact._id) {
-    return existingExact;
+    if (
+      shouldReuseActiveAIChatJobForSameCell(
+        existingExact,
+        dedupeKey,
+        normalizedMeta,
+      )
+    ) {
+      return existingExact;
+    }
+    await cancelSupersededActiveJobs(normalizedMeta, '');
   }
   if (!normalizedMeta?.forceRefresh) {
     const completedExact = await findReusableCompletedAIChatJobByDedupeKey(dedupeKey);
     if (completedExact && completedExact._id) {
       return completedExact;
+    }
+    const completedSameCell =
+      await findReusableCompletedAIChatJobByQueueMeta(normalizedMeta);
+    if (completedSameCell && completedSameCell._id) {
+      log('method.ai.requestChat.reuse_completed_same_cell', {
+        jobId: String(completedSameCell._id || ''),
+        dedupeKey: String(completedSameCell.dedupeKey || ''),
+        nextDedupeKey: dedupeKey,
+        sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+        sourceVersion: Number(normalizedMeta?.sourceVersion) || 0,
+      });
+      return completedSameCell;
+    }
+    const recentFailedExact = await findRecentFailedAIChatJobByDedupeKey(dedupeKey);
+    if (recentFailedExact && recentFailedExact._id) {
+      log('method.ai.requestChat.reuse_recent_failed', {
+        jobId: String(recentFailedExact._id || ''),
+        dedupeKey,
+        sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+      });
+      return recentFailedExact;
     }
   }
   await cancelSupersededActiveJobs(normalizedMeta, dedupeKey);
@@ -7520,22 +8399,58 @@ async function enqueueAIChatRequestJob(messages, queueMeta, options = {}) {
     retryDelayMs: getAIQueueRetryDelayMs(),
   });
   if (normalizedMeta && isInvalidCompletedSheetAIJob(job)) {
-    const retryDedupeKey = [
-      dedupeKey,
-      'retry',
-      Date.now(),
-      randomUUID(),
-    ]
-      .filter(Boolean)
-      .join(':');
-    job = await enqueueDurableJob({
-      type: 'ai.request_chat',
-      payload,
-      dedupeKey: retryDedupeKey,
-      stalePolicy,
-      maxAttempts: getAIQueueMaxRetries(),
-      retryDelayMs: getAIQueueRetryDelayMs(),
-    });
+    if (isWaitingDependenciesCompletedSheetAIJob(job)) {
+      const dependencyBlock = await getQueuedTaskDependencyBlock(normalizedMeta);
+      if (!dependencyBlock) {
+        log('method.ai.requestChat.waiting_dependencies_resolved_retry', {
+          jobId: String(job && job._id ? job._id : ''),
+          dedupeKey,
+          sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+        });
+      } else {
+        log('method.ai.requestChat.reuse_waiting_dependencies', {
+          jobId: String(job && job._id ? job._id : ''),
+          dedupeKey,
+          sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+        });
+        return job;
+      }
+    }
+    const recentWaitingDependenciesRetry =
+      await findRecentWaitingDependenciesAIChatRetryJobByBaseDedupeKey(dedupeKey);
+    if (recentWaitingDependenciesRetry && recentWaitingDependenciesRetry._id) {
+      const dependencyBlock = await getQueuedTaskDependencyBlock(normalizedMeta);
+      if (!dependencyBlock) {
+        log('method.ai.requestChat.waiting_dependencies_retry_resolved', {
+          jobId: String(recentWaitingDependenciesRetry._id || ''),
+          dedupeKey: String(recentWaitingDependenciesRetry.dedupeKey || ''),
+          baseDedupeKey: dedupeKey,
+          sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+        });
+      } else {
+        log('method.ai.requestChat.reuse_recent_waiting_dependencies_retry', {
+          jobId: String(recentWaitingDependenciesRetry._id || ''),
+          dedupeKey: String(recentWaitingDependenciesRetry.dedupeKey || ''),
+          baseDedupeKey: dedupeKey,
+          sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+        });
+        return recentWaitingDependenciesRetry;
+      }
+    }
+    const recentRetry = await findRecentAIChatRetryJobByBaseDedupeKey(dedupeKey);
+    if (recentRetry && recentRetry._id) {
+      log('method.ai.requestChat.reuse_recent_retry', {
+        jobId: String(recentRetry._id || ''),
+        dedupeKey: String(recentRetry.dedupeKey || ''),
+        baseDedupeKey: dedupeKey,
+        sourceCellId: String(normalizedMeta?.sourceCellId || '').toUpperCase(),
+      });
+      return recentRetry;
+    }
+    job = await requeueDurableJob(
+      job,
+      'Requeued invalid completed AI result for same cell/source',
+    );
   }
   const providerTraceId = buildAITraceId(
     normalizedMeta,
@@ -7605,6 +8520,16 @@ function buildAcceptedEnqueueResponse(job) {
   };
 }
 
+function buildAcceptedCompletedJobResponse(job) {
+  const resultMeta = job && job.resultMeta && typeof job.resultMeta === 'object'
+    ? job.resultMeta
+    : {};
+  return buildJobResultEnvelope(job && Object.prototype.hasOwnProperty.call(job, 'result') ? job.result : '', {
+    ...resultMeta,
+    providerFetch: resultMeta.providerFetch === true,
+  });
+}
+
 function shouldReapplyCompletedSheetAIJob(job, queueMeta) {
   if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
     return false;
@@ -7617,6 +8542,14 @@ function shouldReapplyCompletedSheetAIJob(job, queueMeta) {
     ? job.resultMeta
     : {};
   if (resultMeta.skipped === true) return false;
+  const formulaKind = String(queueMeta.formulaKind || '').trim().toLowerCase();
+  if (
+    formulaKind === FORMULA_RESULT_KINDS.ASK &&
+    Object.prototype.hasOwnProperty.call(job, 'result') &&
+    !String(job.result == null ? '' : job.result).trim()
+  ) {
+    return false;
+  }
   if (Object.prototype.hasOwnProperty.call(job, 'result') && job.result != null) {
     return true;
   }
@@ -7726,11 +8659,50 @@ export function isInvalidCompletedSheetAIJob(job) {
     ? job.resultMeta
     : {};
   const reason = String(resultMeta.reason || '').trim();
+  const queueMeta =
+    job.payload &&
+    typeof job.payload === 'object' &&
+    job.payload.queueMeta &&
+    typeof job.payload.queueMeta === 'object'
+      ? job.payload.queueMeta
+      : {};
+  const formulaKind = String(queueMeta.formulaKind || '').trim().toLowerCase();
+  const resultText = String(job.result == null ? '' : job.result).trim();
+  const hasExternalizedResult =
+    job.result && typeof job.result === 'object' && !Array.isArray(job.result);
+  const shouldApplyGenericTextGuards =
+    !(formulaKind === 'person' && hasExternalizedResult);
   return (
     resultMeta.skipped === true ||
     resultMeta.anomaly === true ||
     reason === 'skip_superseded' ||
-    reason === 'waiting_dependencies'
+    reason === 'waiting_dependencies' ||
+    (
+      shouldApplyGenericTextGuards &&
+      isInvalidResolvedCellTextForQueueMeta(resultText, queueMeta)
+    ) ||
+    (
+      formulaKind === FORMULA_RESULT_KINDS.ASK &&
+      isScalarOnlyResolvedCellText(resultText) &&
+      !hasQueueMetaResultShapeContext(queueMeta)
+    ) ||
+    (
+      formulaKind === FORMULA_RESULT_KINDS.ASK &&
+      (!resultText || resultText === '(empty response)')
+    )
+  );
+}
+
+export function isWaitingDependenciesCompletedSheetAIJob(job) {
+  if (!job || String(job.status || '').trim().toLowerCase() !== JOB_STATUS.COMPLETED) {
+    return false;
+  }
+  const resultMeta = job.resultMeta && typeof job.resultMeta === 'object'
+    ? job.resultMeta
+    : {};
+  return (
+    resultMeta.skipped === true &&
+    String(resultMeta.reason || '').trim() === 'waiting_dependencies'
   );
 }
 
@@ -8008,6 +8980,9 @@ export async function enqueueAIChatRequestAccepted(messages, queueMeta) {
     });
     job = runAcceptedChatFallback(messages, queueMeta);
   }
+  if (job && String(job.status || '').trim() === JOB_STATUS.COMPLETED) {
+    return buildAcceptedCompletedJobResponse(job);
+  }
   return buildAcceptedEnqueueResponse(job);
 }
 
@@ -8016,6 +8991,7 @@ export async function enqueueAIChatRequest(messages, queueMeta, options = {}) {
   const waitOptions = {
     timeoutMs:
       Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 180_000,
+    includeResultMeta: true,
   };
   return waitForJobResult(job && job._id, waitOptions);
 }

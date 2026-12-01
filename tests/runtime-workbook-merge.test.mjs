@@ -4,11 +4,14 @@ import path from 'node:path';
 
 import { mergeRuntimeWorkbookIntoDocumentWorkbook } from '../imports/api/sheets/runtime-workbook-merge.js';
 import {
+  assertRuntimeRevisionUnchangedForCompute,
   applyRuntimeWorkbookMutation,
+  buildAppliedAIResultRuntimeToken,
   buildRuntimeWorkbookSnapshot,
   checkAsyncCellRunCurrentForWorkbook,
   isValidPendingAIReconcileValue,
   mergeWorkbookDocument,
+  shouldAllowAIResultApplyWithMissingCurrentDependencyToken,
   Sheets,
 } from '../imports/api/sheets/index.js';
 import {
@@ -93,6 +96,45 @@ test('buildRuntimeWorkbookSnapshot preserves runtime CalcGraph cache only', () =
       documentRevision: 'rev-1',
     }).graphRevision,
     '3',
+  );
+});
+
+test('buildRuntimeWorkbookSnapshot preserves AI auto mode for runtime persistence', () => {
+  const runtime = buildRuntimeWorkbookSnapshot({
+    version: 1,
+    aiMode: 'auto',
+    sheets: {},
+  });
+
+  const encoded = encodeWorkbookForDocument(runtime);
+  const decoded = decodeWorkbookDocument(encoded);
+
+  assert.equal(runtime.aiMode, 'auto');
+  assert.equal(decoded.aiMode, 'auto');
+});
+
+test('compute runtime revision guard rejects stale runtime persists', () => {
+  assert.doesNotThrow(() =>
+    assertRuntimeRevisionUnchangedForCompute(
+      { runtimeUpdatedAt: new Date('2026-06-30T06:00:00.000Z') },
+      '2026-06-30T06:00:00.000Z',
+    ),
+  );
+
+  assert.throws(
+    () =>
+      assertRuntimeRevisionUnchangedForCompute(
+        {
+          updatedAt: new Date('2026-06-30T06:00:00.000Z'),
+          runtimeUpdatedAt: new Date('2026-06-30T06:00:05.000Z'),
+        },
+        '2026-06-30T06:00:00.000Z',
+      ),
+    (error) => {
+      assert.equal(error.error, 'conflict');
+      assert.equal(error.details.runtimeRevision, '2026-06-30T06:00:05.000Z');
+      return true;
+    },
   );
 });
 
@@ -467,6 +509,237 @@ test('mergeRuntimeWorkbookIntoDocumentWorkbook ignores stale runtime for newer s
   assert.equal(cell.value, '');
 });
 
+test('mergeRuntimeWorkbookIntoDocumentWorkbook applies pending runtime over durable AI formula source without replacing source', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B3: {
+              source: 'industry that serves startup: @B2',
+              sourceType: 'formula',
+              meta: {
+                ai: {
+                  resultMode: 'value',
+                },
+              },
+              sourceVersion: 2,
+              version: 2,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B3: {
+              source: '',
+              sourceType: 'raw',
+              meta: null,
+              version: 1,
+              value: '...',
+              displayValue: '...',
+              state: 'pending',
+              sourceVersion: 2,
+              computedVersion: 24,
+              dependencyVersion: 14,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.B3;
+  assert.equal(cell.source, 'industry that serves startup: @B2');
+  assert.equal(cell.sourceType, 'formula');
+  assert.deepEqual(cell.meta, { ai: { resultMode: 'value' } });
+  assert.equal(cell.state, 'pending');
+  assert.equal(cell.value, '...');
+  assert.equal(cell.displayValue, '...');
+  assert.equal(cell.computedVersion, 24);
+  assert.equal(cell.dependencyVersion, 14);
+  assert.equal(cell.runtime?.state, 'pending');
+  assert.equal(cell.runtime?.value, '...');
+  assert.equal(cell.runtime?.displayValue, '...');
+  assert.equal(cell.runtime?.computedVersion, 24);
+  assert.equal(cell.runtime?.dependencyVersion, 14);
+  assert.equal(Object.prototype.hasOwnProperty.call(cell.runtime || {}, 'source'), false);
+});
+
+test('mergeRuntimeWorkbookIntoDocumentWorkbook preserves empty raw pending runtime when versions match', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B11: {
+              source: 'ICP for @B1 as @marketer',
+              sourceType: 'formula',
+              meta: {
+                ai: {
+                  resultMode: 'value',
+                },
+              },
+              sourceVersion: 1,
+              version: 1,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B11: {
+              source: '',
+              sourceType: 'raw',
+              meta: null,
+              version: 1,
+              value: '...',
+              displayValue: '...',
+              state: 'pending',
+              sourceVersion: 1,
+              computedVersion: 26,
+              dependencyVersion: 17,
+              dependencySignature: '{"cells":[]}',
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.B11;
+  assert.equal(cell.source, 'ICP for @B1 as @marketer');
+  assert.equal(cell.sourceType, 'formula');
+  assert.deepEqual(cell.meta, { ai: { resultMode: 'value' } });
+  assert.equal(cell.state, 'pending');
+  assert.equal(cell.value, '...');
+  assert.equal(cell.displayValue, '...');
+  assert.equal(cell.computedVersion, 26);
+  assert.equal(cell.dependencyVersion, 17);
+  assert.equal(cell.dependencySignature, '{"cells":[]}');
+  assert.equal(cell.runtime?.state, 'pending');
+  assert.equal(cell.runtime?.value, '...');
+  assert.equal(cell.runtime?.displayValue, '...');
+  assert.equal(cell.runtime?.dependencySignature, '{"cells":[]}');
+  assert.equal(Object.prototype.hasOwnProperty.call(cell.runtime || {}, 'source'), false);
+});
+
+test('mergeRuntimeWorkbookIntoDocumentWorkbook ignores stale empty raw runtime over durable AI list source', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B18: {
+              source: 'list top 5 largest competitors that help @B7',
+              sourceType: 'formula',
+              meta: {
+                ai: {
+                  resultMode: 'list',
+                },
+              },
+              sourceVersion: 4,
+              version: 4,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B18: {
+              source: '',
+              sourceType: 'raw',
+              meta: null,
+              version: 1,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+              sourceVersion: 4,
+              computedVersion: 4,
+              dependencyVersion: 4,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.B18;
+  assert.equal(cell.source, 'list top 5 largest competitors that help @B7');
+  assert.equal(cell.sourceType, 'formula');
+  assert.deepEqual(cell.meta, { ai: { resultMode: 'list' } });
+  assert.equal(cell.state, 'stale');
+  assert.equal(cell.value, '');
+  assert.equal(cell.runtime, undefined);
+});
+
+test('mergeRuntimeWorkbookIntoDocumentWorkbook ignores stale empty raw runtime over durable formula with matching version', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B30: {
+              source: '=website(@B29)',
+              sourceType: 'formula',
+              sourceVersion: 1,
+              version: 1,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            B30: {
+              source: '',
+              sourceType: 'raw',
+              meta: null,
+              version: 1,
+              value: '',
+              displayValue: '',
+              state: 'stale',
+              sourceVersion: 1,
+              computedVersion: 1,
+              dependencyVersion: 1,
+            },
+          },
+        },
+      },
+    },
+  );
+
+  const cell = merged?.sheets?.['sheet-1']?.cells?.B30;
+  assert.equal(cell.source, '=website(@B29)');
+  assert.equal(cell.sourceType, 'formula');
+  assert.equal(cell.state, 'stale');
+  assert.equal(cell.value, '');
+  assert.equal(cell.runtime, undefined);
+});
+
 test('mergeRuntimeWorkbookIntoDocumentWorkbook heals legacy stale runtime snapshots with resolved output', () => {
   const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
     {
@@ -678,6 +951,114 @@ test('applyRuntimeWorkbookMutation does not publish stale patches for unchanged 
   }
 });
 
+test('applyRuntimeWorkbookMutation cannot persist an older dependency token', async () => {
+  await connectTestDb();
+
+  const sheetDocumentId =
+    `runtime-token-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const documentWorkbook = {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    activeTabId: 'sheet-1',
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D4: {
+            source: 'small cat',
+            sourceType: 'raw',
+            sourceVersion: 4,
+          },
+          D7: {
+            source: 'in russian: @D4',
+            sourceType: 'formula',
+            sourceVersion: 1,
+            meta: { ai: { resultMode: 'value' } },
+          },
+        },
+      },
+    },
+  };
+  const latestRuntimeWorkbook = {
+    tabs: documentWorkbook.tabs,
+    activeTabId: documentWorkbook.activeTabId,
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D7: {
+            value: '...',
+            displayValue: '...',
+            state: 'pending',
+            sourceVersion: 1,
+            computedVersion: 4,
+            dependencyVersion: 2,
+            dependencySignature: 'D4@source:4;computed:4;dependency:4',
+          },
+        },
+      },
+    },
+  };
+
+  await Sheets.insertAsync({
+    _id: sheetDocumentId,
+    name: 'Runtime dependency token persistence regression',
+    workbook: encodeWorkbookForDocument(documentWorkbook),
+    runtimeWorkbook: encodeWorkbookForDocument(latestRuntimeWorkbook),
+    createdAt: new Date('2026-07-29T00:00:00.000Z'),
+    updatedAt: new Date('2026-07-29T00:00:00.000Z'),
+    runtimeUpdatedAt: new Date('2026-07-29T00:00:00.000Z'),
+  });
+
+  const previousWorkbook = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    documentWorkbook,
+    {
+      ...latestRuntimeWorkbook,
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D7: {
+              value: 'привет',
+              displayValue: 'привет',
+              state: 'resolved',
+              sourceVersion: 1,
+              computedVersion: 3,
+              dependencyVersion: 1,
+              dependencySignature: 'D4@source:1;computed:2;dependency:2',
+            },
+          },
+        },
+      },
+    },
+  );
+  const staleNextWorkbook = JSON.parse(JSON.stringify(previousWorkbook));
+
+  try {
+    await applyRuntimeWorkbookMutation({
+      sheetDocumentId,
+      activeSheetId: 'sheet-1',
+      previousWorkbook,
+      nextWorkbook: staleNextWorkbook,
+    });
+
+    const persisted = await Sheets.findOneAsync(
+      { _id: sheetDocumentId },
+      { fields: { workbook: 1, runtimeWorkbook: 1 } },
+    );
+    const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+      persisted.workbook,
+      persisted.runtimeWorkbook,
+    );
+    const cell = merged.sheets['sheet-1'].cells.D7;
+    assert.equal(cell.state, 'pending');
+    assert.equal(cell.dependencyVersion, 2);
+    assert.equal(
+      cell.dependencySignature,
+      'D4@source:4;computed:4;dependency:4',
+    );
+    assert.equal(cell.displayValue, '...');
+  } finally {
+    await Sheets.removeAsync({ _id: sheetDocumentId });
+  }
+});
+
 test('buildRuntimeCellSnapshotFromRecord omits default runtime noise', () => {
   const snapshot = buildRuntimeCellSnapshotFromRecord({
     source: '=ASK("prompt")',
@@ -838,6 +1219,173 @@ test('checkAsyncCellRunCurrentForWorkbook accepts version drift when source text
   assert.equal(current.currentSourceVersion, 2);
 });
 
+test('AI result apply allows stale raw runtime with missing dependency signature', () => {
+  const runCheck = {
+    current: false,
+    reason: 'dependency-signature-mismatch',
+    expectedSourceVersion: 1,
+    currentSourceVersion: 1,
+    expectedSourceHash: 'same-source',
+    currentSourceHash: 'same-source',
+    expectedDependencyVersion: 2,
+    currentDependencyVersion: 1,
+    expectedDependencySignature: '{"cells":[{"cellId":"B2"}]}',
+    currentDependencySignature: '',
+  };
+
+  assert.equal(
+    shouldAllowAIResultApplyWithMissingCurrentDependencyToken(runCheck),
+    true,
+  );
+});
+
+test('AI result apply preserves the accepted dependency token after provider completion', () => {
+  const acceptedSignature =
+    '{"cells":[{"sheetId":"sheet-1","cellId":"D7","sourceVersion":1,"computedVersion":6,"dependencyVersion":6}]}';
+
+  assert.deepEqual(
+    buildAppliedAIResultRuntimeToken(
+      {
+        sourceVersion: 1,
+        dependencyVersion: 9,
+        dependencySignature: acceptedSignature,
+      },
+      {
+        sourceVersion: 1,
+        computedVersion: 6,
+        dependencyVersion: 9,
+        dependencySignature: acceptedSignature,
+      },
+      '',
+    ),
+    {
+      computedVersion: 6,
+      dependencyVersion: 9,
+      dependencySignature: acceptedSignature,
+    },
+  );
+});
+
+test('AI result apply keeps a newer local dependency version for the same fingerprint', () => {
+  const dependencySignature =
+    '{"cells":[{"sheetId":"sheet-1","cellId":"D7","sourceVersion":1,"computedVersion":6,"dependencyVersion":6}]}';
+
+  assert.deepEqual(
+    buildAppliedAIResultRuntimeToken(
+      {
+        sourceVersion: 1,
+        dependencyVersion: 11,
+        dependencySignature,
+      },
+      {
+        sourceVersion: 1,
+        computedVersion: 5,
+        dependencyVersion: 12,
+        dependencySignature,
+      },
+    ),
+    {
+      computedVersion: 5,
+      dependencyVersion: 12,
+      dependencySignature,
+    },
+  );
+});
+
+test('runtime merge cannot roll a dependency token back for the same source', () => {
+  const documentWorkbook = {
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D7: {
+            source: 'in russian: @D4',
+            sourceVersion: 1,
+            value: '...',
+            displayValue: '...',
+            state: 'pending',
+            computedVersion: 4,
+            dependencyVersion: 2,
+            dependencySignature: 'D4@source:3;computed:4;dependency:4',
+          },
+        },
+      },
+    },
+  };
+  const staleRuntimeWorkbook = {
+    sheets: {
+      'sheet-1': {
+        cells: {
+          D7: {
+            sourceVersion: 1,
+            value: 'привет',
+            displayValue: 'привет',
+            state: 'resolved',
+            computedVersion: 3,
+            dependencyVersion: 1,
+            dependencySignature: 'D4@source:1;computed:2;dependency:2',
+          },
+        },
+      },
+    },
+  };
+
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    documentWorkbook,
+    staleRuntimeWorkbook,
+  );
+  const cell = merged.sheets['sheet-1'].cells.D7;
+
+  assert.equal(cell.state, 'pending');
+  assert.equal(cell.dependencyVersion, 2);
+  assert.equal(
+    cell.dependencySignature,
+    'D4@source:3;computed:4;dependency:4',
+  );
+  assert.equal(cell.displayValue, '...');
+});
+
+test('runtime merge rejects a different signature at the same dependency version', () => {
+  const merged = mergeRuntimeWorkbookIntoDocumentWorkbook(
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D7: {
+              source: 'in russian: @D4',
+              sourceVersion: 1,
+              dependencyVersion: 2,
+              dependencySignature: 'current-dependency',
+              displayValue: 'current',
+              state: 'pending',
+            },
+          },
+        },
+      },
+    },
+    {
+      sheets: {
+        'sheet-1': {
+          cells: {
+            D7: {
+              sourceVersion: 1,
+              dependencyVersion: 2,
+              dependencySignature: 'conflicting-dependency',
+              displayValue: 'stale',
+              state: 'resolved',
+            },
+          },
+        },
+      },
+    },
+  );
+
+  assert.equal(
+    merged.sheets['sheet-1'].cells.D7.dependencySignature,
+    'current-dependency',
+  );
+  assert.equal(merged.sheets['sheet-1'].cells.D7.displayValue, 'current');
+});
+
 test('stale async answer for prompt A cannot overwrite prompt B', () => {
   const documentWorkbook = {
     sheets: {
@@ -913,6 +1461,132 @@ test('FormulaEngine async queue meta carries the source cell version', () => {
   assert.equal(queueMeta.sourceCellId, 'C5');
   assert.equal(queueMeta.sourceVersion, 6);
   assert.equal(queueMeta.formulaKind, 'ask');
+});
+
+test('FormulaEngine async queue meta uses injected current run token', () => {
+  const engine = new FormulaEngine(
+    {
+      getCellVersionInfo(sheetId, cellId) {
+        assert.equal(sheetId, 'sheet-1');
+        assert.equal(cellId, 'B2');
+        return {
+          sourceVersion: 3,
+          computedVersion: 3,
+          dependencyVersion: 3,
+          dependencySignature: 'old-deps',
+        };
+      },
+    },
+    null,
+    () => [],
+    [],
+  );
+  engine.buildAsyncCellRunToken = (sheetId, cellId, context) => {
+    assert.equal(sheetId, 'sheet-1');
+    assert.equal(cellId, 'B2');
+    assert.deepEqual(context.dependencies, [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'B1' }]);
+    return {
+      sourceVersion: 3,
+      computedVersion: 4,
+      dependencyVersion: 4,
+      dependencySignature: 'new-deps',
+    };
+  };
+
+  const queueMeta = engine.buildAsyncCellQueueMeta('sheet-1', 'b2', {
+    formulaKind: 'ask',
+    dependencies: [{ kind: 'cell', sheetId: 'sheet-1', cellId: 'B1' }],
+  });
+
+  assert.equal(queueMeta.sourceCellId, 'B2');
+  assert.equal(queueMeta.sourceVersion, 3);
+  assert.equal(queueMeta.computedVersion, 4);
+  assert.equal(queueMeta.dependencyVersion, 4);
+  assert.equal(queueMeta.dependencySignature, 'new-deps');
+});
+
+test('FormulaEngine async queue meta signs transitive dependencies without expanding the job payload', () => {
+  const directDependencies = [
+    { kind: 'cell', sheetId: 'sheet-1', cellId: 'D7' },
+  ];
+  const tokenDependencies = {
+    cells: [
+      { sheetId: 'sheet-1', cellId: 'D7' },
+      { sheetId: 'sheet-1', cellId: 'D4' },
+    ],
+    namedRefs: [],
+    channelLabels: [],
+    attachments: [],
+  };
+  const engine = new FormulaEngine(
+    {
+      getCellVersionInfo() {
+        return { sourceVersion: 1 };
+      },
+    },
+    null,
+    () => [],
+    [],
+  );
+  engine.buildAsyncCellRunToken = (_sheetId, _cellId, context) => {
+    assert.deepEqual(context.dependencies, tokenDependencies);
+    return {
+      sourceVersion: 1,
+      computedVersion: 2,
+      dependencyVersion: 2,
+      dependencySignature: 'full-transitive-signature',
+    };
+  };
+
+  const queueMeta = engine.buildAsyncCellQueueMeta('sheet-1', 'd10', {
+    formulaKind: 'list',
+    dependencies: directDependencies,
+    dependencyTokenDependencies: tokenDependencies,
+  });
+
+  assert.deepEqual(queueMeta.dependencies, directDependencies);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(
+      queueMeta,
+      'dependencyTokenDependencies',
+    ),
+    false,
+  );
+  assert.equal(queueMeta.dependencySignature, 'full-transitive-signature');
+});
+
+test('FormulaEngine scopes explicit AI triggers to the requested cell', () => {
+  const engine = new FormulaEngine(null, null, () => [], []);
+  const triggerOptions = {
+    forceRefreshAI: true,
+    manualTriggerAI: true,
+    aiTriggerTargetCellMap: {
+      'sheet-1': {
+        E7: true,
+      },
+    },
+  };
+
+  assert.equal(
+    engine.scopeAsyncCellTriggerOptions(
+      'sheet-1',
+      'E7',
+      triggerOptions,
+    ),
+    triggerOptions,
+  );
+  assert.deepEqual(
+    engine.scopeAsyncCellTriggerOptions(
+      'sheet-1',
+      'D7',
+      triggerOptions,
+    ),
+    {
+      ...triggerOptions,
+      forceRefreshAI: false,
+      manualTriggerAI: false,
+    },
+  );
 });
 
 test('WorkbookStorageAdapter keeps generated runtime cells dependency-stable without persisted sourceVersion', () => {

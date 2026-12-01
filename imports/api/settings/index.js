@@ -2191,15 +2191,6 @@ export function getJobSettingsSync() {
 }
 
 export function getEffectiveAIChatConcurrencySync() {
-  const providerType = String(cachedActiveAIProviderType || '')
-    .trim()
-    .toLowerCase();
-  if (
-    providerType === AI_PROVIDER_TYPES.OPENAI ||
-    providerType === AI_PROVIDER_TYPES.GEMINI
-  ) {
-    return 10;
-  }
   return normalizeJobSettings(cachedJobSettings).aiChatConcurrency;
 }
 

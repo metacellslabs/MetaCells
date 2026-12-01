@@ -43,6 +43,10 @@ export function focusGridCellByArrow(grid, input, key) {
   if (nextRowIndex > bounds.rows) return true;
   if (nextCellIndex > bounds.cols) return true;
 
+  if (grid && typeof grid.deferViewportRender === 'function') {
+    grid.deferViewportRender();
+  }
+
   var nextInput =
     typeof grid.getInputByCoords === 'function'
       ? grid.getInputByCoords(nextRowIndex, nextCellIndex)
@@ -50,6 +54,14 @@ export function focusGridCellByArrow(grid, input, key) {
           '.cell-anchor-input',
         );
   if (nextInput) {
+    if (
+      grid &&
+      typeof grid.ensureNavigationTargetRendered === 'function'
+    ) {
+      grid.ensureNavigationTargetRendered(nextInput, key);
+    } else if (grid && typeof grid.ensureInputRendered === 'function') {
+      grid.ensureInputRendered(nextInput);
+    }
     focusGridCellInput(nextInput);
   }
   return true;

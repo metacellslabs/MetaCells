@@ -174,9 +174,13 @@ export async function createTextArtifact({
   mimeType = 'text/plain; charset=utf-8',
   fileName = '',
   owner = null,
+  dedupeScope = '',
 }) {
   const value = String(text || '');
-  const hash = buildArtifactHash('text', `${mimeType}\n${fileName}\n${value}`);
+  const hash = buildArtifactHash(
+    'text',
+    `${String(dedupeScope || '')}\n${mimeType}\n${fileName}\n${value}`,
+  );
   const existing = await Artifacts.findOneAsync({ hash, kind: 'text' });
   if (existing) return existing;
 
@@ -200,11 +204,12 @@ export async function createBinaryArtifact({
   mimeType = 'application/octet-stream',
   fileName = '',
   owner = null,
+  dedupeScope = '',
 }) {
   const normalizedBase64 = String(base64Data || '');
   const hash = buildArtifactHash(
     'binary',
-    `${mimeType}\n${fileName}\n${normalizedBase64}`,
+    `${String(dedupeScope || '')}\n${mimeType}\n${fileName}\n${normalizedBase64}`,
   );
   const existing = await Artifacts.findOneAsync({ hash, kind: 'binary' });
   if (existing) return existing;

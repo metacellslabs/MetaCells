@@ -13,6 +13,8 @@ function TabDocIcon() {
 export function WorkbookTabBar({
   workbookUiState,
   appRef,
+  onExportXlsx,
+  isExportingXlsx = false,
   onOpenPublishDialog,
   onPublishActiveVirtualFormula,
   activeVirtualFormulaUi,
@@ -25,6 +27,7 @@ export function WorkbookTabBar({
   const tabs = Array.isArray(ui.tabs) ? ui.tabs : [];
   const tabCount = tabs.length;
   const canPublishFormula = activeVirtualFormulaUi && activeVirtualFormulaUi.available === true && String(activeVirtualFormulaUi.cellId || '').trim();
+  const exportMenuBusy = isPreparingPublishDialog || isExportingXlsx;
   useEffect(() => {
     if (!exportMenuOpen) return undefined;
     const handlePointerDown = event => {
@@ -83,13 +86,19 @@ export function WorkbookTabBar({
       })}
       </div>
       {!publishedMode ? <div className={`tabs-export-menu${exportMenuOpen ? ' is-open' : ''}`} ref={exportMenuRef}>
-          <button type="button" className="tabs-export-button" aria-haspopup="menu" aria-expanded={exportMenuOpen ? 'true' : 'false'} disabled={isPreparingPublishDialog} onClick={() => {
-        if (isPreparingPublishDialog) return;
+          <button type="button" className="tabs-export-button" aria-haspopup="menu" aria-expanded={exportMenuOpen ? 'true' : 'false'} disabled={exportMenuBusy} onClick={() => {
+        if (exportMenuBusy) return;
         setExportMenuOpen(current => !current);
       }}>
-            {isPreparingPublishDialog ? 'Preparing preview...' : 'export'}
+            {isPreparingPublishDialog ? 'Preparing preview...' : isExportingXlsx ? 'Exporting...' : 'Export'}
           </button>
           {exportMenuOpen ? <div className="tabs-export-popover" role="menu">
+              <button type="button" className="tabs-export-option" role="menuitem" onClick={() => {
+          setExportMenuOpen(false);
+          if (typeof onExportXlsx === 'function') {
+            onExportXlsx();
+          }
+        }}>Download .xlsx</button>
               <button type="button" className="tabs-export-option" role="menuitem" onClick={() => {
           setExportMenuOpen(false);
           if (typeof onOpenPublishDialog === 'function') {

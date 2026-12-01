@@ -116,6 +116,53 @@ test('compactWorkbookCellRecordPayload keeps displayShort inline and hydrates lo
   assert.equal(hydratedCell.displayValue, longDisplay);
 });
 
+test('compactWorkbookCellRecordPayload versions long text refs by content', async () => {
+  await connectTestDb();
+
+  const firstLong = 'First provider answer '.repeat(8);
+  const secondLong = 'Second provider answer '.repeat(8);
+  const firstCell = await compactWorkbookCellRecordPayload(
+    {
+      source: '=ASK("idea")',
+      value: firstLong,
+      displayValue: firstLong,
+      state: 'resolved',
+    },
+    {
+      sheetDocumentId: 'sheet-doc-versioned-text-ref',
+      sheetId: 'sheet-1',
+      cellId: 'B2',
+      scope: 'runtime-workbook',
+    },
+  );
+  const secondCell = await compactWorkbookCellRecordPayload(
+    {
+      source: '=ASK("idea")',
+      value: secondLong,
+      displayValue: secondLong,
+      state: 'resolved',
+    },
+    {
+      sheetDocumentId: 'sheet-doc-versioned-text-ref',
+      sheetId: 'sheet-1',
+      cellId: 'B2',
+      scope: 'runtime-workbook',
+    },
+  );
+
+  assert.notEqual(
+    firstCell.valuePayloadRef.entryId,
+    secondCell.valuePayloadRef.entryId,
+  );
+  assert.notEqual(
+    firstCell.displayValuePayloadRef.entryId,
+    secondCell.displayValuePayloadRef.entryId,
+  );
+  const hydratedSecond = await hydrateWorkbookCellRecordPayload(secondCell);
+  assert.equal(hydratedSecond.value, secondLong);
+  assert.equal(hydratedSecond.displayValue, secondLong);
+});
+
 test('compactWorkbookCellRecordPayload drops stale text refs when short inline value replaces long payload', async () => {
   await connectTestDb();
 
@@ -160,6 +207,47 @@ test('compactWorkbookCellRecordPayload drops stale text refs when short inline v
   assert.equal(Object.prototype.hasOwnProperty.call(replacedCell, 'valuePayloadRef'), false);
   assert.equal(
     Object.prototype.hasOwnProperty.call(replacedCell, 'displayValuePayloadRef'),
+    false,
+  );
+});
+
+test('setComputedCellValue clears stale long text refs before compacting replacement value', async () => {
+  const workbook = createEmptyWorkbook();
+  workbook.tabs = [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }];
+  workbook.activeTabId = 'sheet-1';
+  const newLong = 'New ADHD Chinese learning app answer '.repeat(8);
+  workbook.sheets = {
+    'sheet-1': {
+      name: 'Sheet 1',
+      cells: {
+        B2: {
+      source: '=ASK("idea")',
+      sourceType: 'formula',
+          value: 'Old refrigeration answer Old refrigeration answer...',
+          valuePayloadRef: { entryId: 'old-value-ref' },
+          displayValue: 'Old refrigeration answer Old refrigeration answer...',
+          displayValuePayloadRef: { entryId: 'old-display-ref' },
+          displayShort: 'Old refrigeration answer Old refrigeration answer...',
+      state: 'resolved',
+      sourceVersion: 3,
+      computedVersion: 7,
+      dependencyVersion: 3,
+    },
+      },
+    },
+  };
+
+  const storage = new WorkbookStorageAdapter(workbook);
+  storage.setComputedCellValue('sheet-1', 'B2', newLong, 'resolved', '', {
+    displayValue: newLong,
+  });
+  const updatedCell = storage.snapshot().sheets['sheet-1'].cells.B2;
+
+  assert.equal(updatedCell.value, newLong);
+  assert.equal(updatedCell.displayValue, newLong);
+  assert.equal(Object.prototype.hasOwnProperty.call(updatedCell, 'valuePayloadRef'), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(updatedCell, 'displayValuePayloadRef'),
     false,
   );
 });

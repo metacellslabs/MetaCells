@@ -127,6 +127,8 @@ import {
 } from './imports/api/auth/server.js';
 import { AppUsers } from './imports/api/auth/index.js';
 import { registerMobilePushRoutes } from './imports/api/push/server.js';
+import { createRuntimeV2Router } from './imports/api/runtime-v2/server.js';
+import { startRuntimeV2CommandWorker } from './imports/api/runtime-v2/worker.js';
 
 // --- Import init functions ---
 import { initSettings, getJobSettingsSync } from './imports/api/settings/index.js';
@@ -175,6 +177,7 @@ const requireAppAuth = createAppAuthMiddleware();
 let workbookWss = null;
 let callerLiveWss = null;
 let shuttingDown = false;
+let runtimeV2CommandWorker = null;
 const activeSockets = new Set();
 const SERVER_STARTUP_TIMEOUT_MS = 30_000;
 const REQUEST_BODY_LIMIT = '500mb';
@@ -415,6 +418,7 @@ app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT, verify: 
 app.use(createAccessLogMiddleware());
 registerAppAuthRoutes(app);
 registerMobilePushRoutes(app, requireAppAuth);
+app.use('/api/v2', createRuntimeV2Router({ requireAuth: requireAppAuth }));
 
 function buildInlineContentDisposition(fileName) {
   const raw =
@@ -5045,6 +5049,10 @@ async function main() {
   if (isWorkerRuntime()) {
     if (shouldRunLocalJobsWorker) {
       startJobsWorker();
+      runtimeV2CommandWorker = startRuntimeV2CommandWorker({
+        isEnabled: () => getJobSettingsSync().workerEnabled,
+        onError: (error) => logOperationalError('worker', 'runtime_v2.command_worker_failed', error),
+      });
     }
     startChannelPollingWorker();
     debugLog('serverStartup', '[server] worker runtime ready', {
@@ -5099,6 +5107,7 @@ async function main() {
 function shutdownServer(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (runtimeV2CommandWorker) void runtimeV2CommandWorker.stop();
   const normalizedSignal = String(signal || 'unknown');
   logOperationalEvent('warn', 'web', 'shutdown.begin', {
     signal: normalizedSignal,

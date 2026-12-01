@@ -27,7 +27,10 @@ import {
   GridManager,
   shouldReplaceEditingProgressInput,
 } from '../imports/ui/metacell/runtime/grid-manager.js';
-import { computeSheetSnapshot } from '../imports/api/sheets/server/compute.js';
+import {
+  applyAcceptedAIQueueRunToken,
+  computeSheetSnapshot,
+} from '../imports/api/sheets/server/compute.js';
 import {
   attachCalcGraphRuntimeSnapshot,
   buildCalcGraphRuntimeSnapshot,
@@ -45,6 +48,71 @@ const appRoot = path.resolve(new URL('..', import.meta.url).pathname);
 async function connectTestDb() {
   await connectToPostgresTestDatabase();
 }
+
+test('accepted AI queue token is persisted before a durable result can apply', () => {
+  const writes = [];
+  const storageService = {
+    getCellVersionInfo(sheetId, cellId) {
+      assert.equal(sheetId, 'sheet-1');
+      assert.equal(cellId, 'D7');
+      return {
+        sourceVersion: 1,
+        dependencyVersion: 3,
+        dependencySignature: 'dependency-v3',
+      };
+    },
+    setCellRuntimeState(sheetId, cellId, patch) {
+      writes.push({ sheetId, cellId, patch });
+    },
+  };
+
+  assert.equal(
+    applyAcceptedAIQueueRunToken(storageService, {
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'D7',
+      sourceVersion: 1,
+      dependencyVersion: 4,
+      dependencySignature: 'dependency-v4',
+    }),
+    true,
+  );
+  assert.deepEqual(writes, [
+    {
+      sheetId: 'sheet-1',
+      cellId: 'D7',
+      patch: {
+        dependencyVersion: 4,
+        dependencySignature: 'dependency-v4',
+      },
+    },
+  ]);
+});
+
+test('accepted AI queue token cannot overwrite a newer or different source run', () => {
+  const storageService = {
+    getCellVersionInfo() {
+      return {
+        sourceVersion: 2,
+        dependencyVersion: 5,
+        dependencySignature: 'dependency-v5',
+      };
+    },
+    setCellRuntimeState() {
+      throw new Error('stale accepted token must not be written');
+    },
+  };
+
+  assert.equal(
+    applyAcceptedAIQueueRunToken(storageService, {
+      activeSheetId: 'sheet-1',
+      sourceCellId: 'D7',
+      sourceVersion: 1,
+      dependencyVersion: 4,
+      dependencySignature: 'dependency-v4',
+    }),
+    false,
+  );
+});
 
 function createClassList(initialNames = []) {
   const set = new Set(initialNames);
@@ -1000,6 +1068,45 @@ test('resolved formulas with empty display are not treated as uncomputed', () =>
   };
 
   assert.equal(hasUncomputedCells(app), false);
+});
+
+test('unmounted stale formulas are still treated as uncomputed', () => {
+  const app = {
+    serverPushEventsEnabled: false,
+    activeSheetId: 'sheet-1',
+    inputs: [],
+    storage: {
+      listAllCellIds() {
+        return [{ sheetId: 'sheet-1', cellId: 'Z500' }];
+      },
+      getCellValue() {
+        return '=A1';
+      },
+      getCellState() {
+        return 'stale';
+      },
+      getCellDisplayValue() {
+        return '';
+      },
+    },
+    isReportActive() {
+      return false;
+    },
+    getVisibleSheetId() {
+      return 'sheet-1';
+    },
+    isFormulaLikeRawValue(raw) {
+      return String(raw || '').startsWith('=');
+    },
+    getCellMeta() {
+      return null;
+    },
+    isExplicitAsyncFormulaRaw() {
+      return false;
+    },
+  };
+
+  assert.equal(hasUncomputedCells(app), true);
 });
 
 test('websocket-connected AI value cells wait for push instead of monitor recompute', () => {

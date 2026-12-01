@@ -341,7 +341,7 @@ test('sheets.one compacts duplicated runtime cell fields in client responses', a
           G12: {
             value: '',
             displayValue: '',
-            state: 'stale',
+            state: 'resolved',
             computedVersion: 1,
             dependencyVersion: 1,
             generatedBy: '',
@@ -377,7 +377,7 @@ test('sheets.one compacts duplicated runtime cell fields in client responses', a
     assert.equal(cell.source, '=@A8');
     assert.equal(cell.value, '');
     assert.equal(cell.displayValue, '');
-    assert.equal(cell.state, 'stale');
+    assert.equal(cell.state, 'resolved');
     assert.equal(cell.computedVersion, 1);
     assert.equal(cell.dependencyVersion, 1);
     assert.equal(Object.prototype.hasOwnProperty.call(cell, 'runtime'), false);

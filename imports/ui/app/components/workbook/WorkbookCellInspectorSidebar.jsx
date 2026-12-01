@@ -386,10 +386,12 @@ async function generateGraphCellTitle(model) {
       content: buildGraphCellTitlePrompt(model)
     }
   ], {
+    // UI-only helper request. Do not pass sheet/cell identity here: AI jobs with
+    // sheetDocumentId + sourceCellId are treated as formula results by the
+    // backend and applied back into the workbook cell.
     purpose: 'graph-cell-title',
-    sheetDocumentId: app.sheetDocumentId || '',
-    activeSheetId: model && model.identity ? model.identity.sheetId : '',
-    sourceCellId: model && model.identity ? model.identity.cellId : ''
+    uiOnly: true,
+    targetCellId: model && model.identity ? model.identity.cellId : ''
   });
   const title = normalizeGraphCellTitle(response);
   return title || fallback;

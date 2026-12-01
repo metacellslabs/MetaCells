@@ -251,8 +251,34 @@ export class FormulaEngine {
     this.effectfulFormulaOperations = [];
   }
 
+  getAsyncCellDependencyTokenDependencies(options, fallbackDependencies) {
+    var collector = this.getDependencyCollector(options);
+    if (!collector || typeof collector.snapshot !== 'function') {
+      return fallbackDependencies;
+    }
+    var snapshot = collector.snapshot();
+    if (!snapshot || typeof snapshot !== 'object') {
+      return fallbackDependencies;
+    }
+    var hasDependencies =
+      (Array.isArray(snapshot.cells) && snapshot.cells.length > 0) ||
+      (Array.isArray(snapshot.namedRefs) && snapshot.namedRefs.length > 0) ||
+      (Array.isArray(snapshot.channelLabels) &&
+        snapshot.channelLabels.length > 0) ||
+      (Array.isArray(snapshot.attachments) && snapshot.attachments.length > 0);
+    return hasDependencies ? snapshot : fallbackDependencies;
+  }
+
   buildAsyncCellQueueMeta(sheetId, cellId, extra) {
     var normalizedCellId = String(cellId || '').trim().toUpperCase();
+    var extraMeta =
+      extra && typeof extra === 'object' ? { ...extra } : {};
+    var dependencyTokenDependencies =
+      extraMeta.dependencyTokenDependencies &&
+      typeof extraMeta.dependencyTokenDependencies === 'object'
+        ? extraMeta.dependencyTokenDependencies
+        : extraMeta.dependencies;
+    delete extraMeta.dependencyTokenDependencies;
     var versionInfo =
       this.storageService &&
       typeof this.storageService.getCellVersionInfo === 'function'
@@ -266,14 +292,41 @@ export class FormulaEngine {
     ) {
       sourceText = this.getCellSourceValue(sheetId, normalizedCellId);
     }
+    var runToken = null;
+    if (typeof this.buildAsyncCellRunToken === 'function') {
+      try {
+        runToken = this.buildAsyncCellRunToken(sheetId, normalizedCellId, {
+          ...extraMeta,
+          dependencies: dependencyTokenDependencies,
+          sourceText: String(sourceText == null ? '' : sourceText),
+        });
+      } catch (_error) {
+        runToken = null;
+      }
+    }
+    var token = runToken && typeof runToken === 'object' ? runToken : {};
     return {
-      ...(extra && typeof extra === 'object' ? extra : {}),
+      ...extraMeta,
       sourceCellId: normalizedCellId,
       sourceText: String(sourceText == null ? '' : sourceText),
       sourceVersion:
+        Number(token.sourceVersion) ||
         Number(versionInfo && versionInfo.sourceVersion) ||
         Number(versionInfo && versionInfo.version) ||
         0,
+      computedVersion:
+        Number(token.computedVersion) ||
+        Number(versionInfo && versionInfo.computedVersion) ||
+        0,
+      dependencyVersion:
+        Number(token.dependencyVersion) ||
+        Number(versionInfo && versionInfo.dependencyVersion) ||
+        0,
+      dependencySignature: String(
+        token.dependencySignature ||
+          (versionInfo && versionInfo.dependencySignature) ||
+          '',
+      ),
     };
   }
 
@@ -320,7 +373,40 @@ export class FormulaEngine {
     return createFormulaDateValue(value) || value;
   }
 
+  scopeAsyncCellTriggerOptions(sheetId, cellId, options) {
+    var opts = options && typeof options === 'object' ? options : null;
+    var targetMap =
+      opts &&
+      opts.aiTriggerTargetCellMap &&
+      typeof opts.aiTriggerTargetCellMap === 'object'
+        ? opts.aiTriggerTargetCellMap
+        : null;
+    if (
+      !opts ||
+      !targetMap ||
+      (!opts.forceRefreshAI && !opts.manualTriggerAI)
+    ) {
+      return options;
+    }
+    var normalizedSheetId = String(sheetId || '');
+    var normalizedCellId = String(cellId || '').trim().toUpperCase();
+    var sheetTargets =
+      targetMap[normalizedSheetId] &&
+      typeof targetMap[normalizedSheetId] === 'object'
+        ? targetMap[normalizedSheetId]
+        : null;
+    if (sheetTargets && sheetTargets[normalizedCellId]) {
+      return options;
+    }
+    return {
+      ...opts,
+      forceRefreshAI: false,
+      manualTriggerAI: false,
+    };
+  }
+
   evaluateCell(sheetId, cellId, trace, options) {
+    options = this.scopeAsyncCellTriggerOptions(sheetId, cellId, options);
     var stack = trace || {};
     var token = sheetId + ':' + cellId;
 
@@ -423,6 +509,12 @@ export class FormulaEngine {
             aiOutputFormatMode: 'value',
           }),
         );
+        if (
+          typeof this.preparedAIPromptHasPendingDependency === 'function' &&
+          this.preparedAIPromptHasPendingDependency(preparedPrompt)
+        ) {
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
+        }
         var queueMeta = this.buildAsyncCellQueueMeta(sheetId, cellId, {
           ...(options && options.virtualFormulaQueueMeta
             ? { virtualFormula: options.virtualFormulaQueueMeta }
@@ -441,6 +533,11 @@ export class FormulaEngine {
               ? 'user'
               : 'auto',
           dependencies: promptDependencies,
+          dependencyTokenDependencies:
+            this.getAsyncCellDependencyTokenDependencies(
+              options,
+              promptDependencies,
+            ),
           attachmentLinks: preparedPrompt.attachmentLinks,
         });
         if (!preparedPrompt.userPrompt) {
@@ -511,6 +608,26 @@ export class FormulaEngine {
               appliedListResult.trim() &&
               !isPendingAIPlaceholder(appliedListResult)
             ) {
+              if (
+                options &&
+                options.runtimeMeta &&
+                typeof options.runtimeMeta === 'object' &&
+                this.aiService &&
+                typeof this.aiService.parseListOptions === 'function' &&
+                typeof this.buildAISpillPresentationMatrix === 'function'
+              ) {
+                var appliedListItems = this.aiService.parseListOptions(
+                  appliedListResult,
+                  50,
+                );
+                options.runtimeMeta.spillMatrix =
+                  this.buildAISpillPresentationMatrix(
+                    'list',
+                    appliedListItems.map(function (item) {
+                      return [String(item == null ? '' : item)];
+                    }),
+                  );
+              }
               return appliedListResult;
             }
           }
@@ -530,6 +647,26 @@ export class FormulaEngine {
             appliedListValue.trim() !== String(raw || '').trim() &&
             appliedListValue.trim() !== String(listPrompt || '').trim()
           ) {
+            if (
+              options &&
+              options.runtimeMeta &&
+              typeof options.runtimeMeta === 'object' &&
+              this.aiService &&
+              typeof this.aiService.parseListOptions === 'function' &&
+              typeof this.buildAISpillPresentationMatrix === 'function'
+            ) {
+              var computedListItems = this.aiService.parseListOptions(
+                appliedListValue,
+                50,
+              );
+              options.runtimeMeta.spillMatrix =
+                this.buildAISpillPresentationMatrix(
+                  'list',
+                  computedListItems.map(function (item) {
+                    return [String(item == null ? '' : item)];
+                  }),
+                );
+            }
             return appliedListValue;
           }
         }
@@ -594,6 +731,11 @@ export class FormulaEngine {
             options,
             this.collectAIPromptDependencies(sheetId, tableSpec.prompt),
           );
+          return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
+        }
+        if (
+          !this.arePromptDependenciesResolved(sheetId, tableSpec.prompt, options)
+        ) {
           return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
         }
         var tableOpts = options || {};
@@ -948,6 +1090,11 @@ export class FormulaEngine {
               ? 'user'
               : 'auto',
           dependencies: dependencies,
+          dependencyTokenDependencies:
+            this.getAsyncCellDependencyTokenDependencies(
+              options,
+              dependencies,
+            ),
           attachmentLinks: prepared.attachmentLinks,
         });
         return this.aiService.ask(prepared.userPrompt, {

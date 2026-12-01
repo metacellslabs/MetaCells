@@ -44,6 +44,10 @@ function summarizeState(state) {
 export function createWorkbookSyncController(input) {
   const opts = input && typeof input === 'object' ? input : {};
   const sheetId = String(opts.sheetId || '');
+  const runtimeAuthority =
+    String(opts.runtimeAuthority || '').trim().toLowerCase() === 'v2'
+      ? 'v2'
+      : 'legacy';
   const storage = opts.storage || null;
   const canApplyRemoteWorkbook =
     typeof opts.canApplyRemoteWorkbook === 'function'
@@ -231,6 +235,7 @@ export function createWorkbookSyncController(input) {
             ? storage.getDocumentRevision()
             : '',
         clientMutationId: Number(effect.clientMutationId || 0),
+        runtimeAuthority,
         ...(patchResult && patchResult.hasChanges === true
           ? { clientWorkbookPatch: patchResult.patch }
           : {}),

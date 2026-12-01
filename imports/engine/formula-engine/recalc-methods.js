@@ -6,6 +6,8 @@ import {
 import {
   ARTIFACT_LIFECYCLES,
   getAttachmentLifecycle,
+  isRuntimePendingPlaceholder,
+  isRuntimeWaitingText,
 } from '../../lib/cell-state.js';
 
 var SHEET_CELL_REFERENCE_PATTERN = new RegExp(
@@ -244,6 +246,21 @@ export const recalcMethods = {
         : '',
     );
     if (previousToken === versionToken) {
+      var cachedResult =
+        typeof this.getEffectfulFormulaCachedResult === 'function'
+          ? this.getEffectfulFormulaCachedResult(
+              normalizedSourceSheetId,
+              normalizedSourceCellId,
+            )
+          : '';
+      if (
+        typeof this.shouldRetryEffectfulFormulaCachedResult !== 'function' ||
+        !this.shouldRetryEffectfulFormulaCachedResult(
+          normalizedSourceSheetId,
+          normalizedSourceCellId,
+          cachedResult,
+        )
+      ) {
       var cachedOperation = {
         ...operationDescriptor,
         status: 'cached',
@@ -256,6 +273,7 @@ export const recalcMethods = {
         operationId: operationDescriptor.operationId,
         operation: cachedOperation,
       };
+      }
     }
     var nextProcessed =
       processed && typeof processed === 'object' && !Array.isArray(processed)
@@ -361,6 +379,14 @@ export const recalcMethods = {
   shouldRetryEffectfulFormulaCachedResult(sheetId, cellId, cachedResult) {
     void sheetId;
     void cellId;
+    var cachedText = String(cachedResult == null ? '' : cachedResult).trim();
+    if (
+      isRuntimePendingPlaceholder(cachedText) ||
+      isRuntimeWaitingText(cachedText) ||
+      /^Waiting for .+ to recompute$/i.test(cachedText)
+    ) {
+      return true;
+    }
     if (!this.parseAttachmentSource) return false;
     var attachment = this.parseAttachmentSource(cachedResult);
     if (!attachment) return false;

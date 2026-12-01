@@ -1,13 +1,183 @@
 # Changelog
 
+## 2026-12-01
+
+- Fixed circular waiting in legacy AI completion, dependency-closure target precedence, explicit stuck-cell recovery, and compact IMAGE-result verification.
+- Restored the JetStream acknowledgement limit to handler concurrency by default.
+- Prepared the accumulated Runtime V2, AI persistence, Excel transfer, and grid changes for release in an isolated branch. Production promotion remains blocked by baseline test failures documented in `docs/postmortems/2026-12-01-runtime-release-validation.md`.
+
+## 2026-09-13
+
+### Fixed
+
+- Added a durable V2 AI invocation journal: replay recorded replies after runtime rollback or worker crashes, and block automatic resend of ambiguous provider requests. Non-retryable failures now reach the cell on the first attempt.
+- Runtime V2 workbook calculations now continue dependent AI, formula, artifact, and generated-spill cells through durable server commands after the initiating browser tab closes.
+- Preserved dependency edges while inputs are pending, added application-worker consumption and lease recovery, and prevented duplicate HTTP execution of an already claimed command.
+- Reused committed AI outputs before provider-job redelivery, rejected stale callbacks, and kept results and downstream continuation atomic when persistence fails.
+
+### Documentation
+
+- Documented uncertain AI outcomes, safe job recovery and the requirement to replace older workers together.
+- Documented the V2 continuation boundary, worker recovery, rollout scope, and isolated regression workflow.
+
+### Verification
+
+- Passed 113 Runtime V2 tests, including 19 invocation-recovery regressions and two `SIGKILL` scenarios with exactly one HTTP provider request; the production adapter also passed local HTTP rejection and lost-acknowledgement checks.
+- Passed 94 Runtime V2 tests across continuation, client, API contracts, authority, access, and spill coverage, plus all 18 reference runtime formula regressions.
+- Passed static checks, the frontend build, cell-state typecheck, and documentation build. A browser fixture completed the AI chain after its initiating tab closed, using one compute submission and two mock provider calls.
+- Production rollout, live-provider behavior, and sustained load were not exercised.
+
+## 2026-08-13
+
+### Added
+
+- Added `.xls` and `.xlsx` workbook import from the Create page. Imports create a separate editable MetaCells workbook with supported sheets, cells, formulas, cached results, formats, and basic presentation.
+- Added whole-workbook `.xlsx` download from the workbook footer Export menu, using the current committed local snapshot.
+
+### Security
+
+- Added atomic server-side normalization and limits for imported workbook authoring; macros, external links, and untrusted runtime/provider metadata are not executed or persisted.
+
+### Documentation
+
+- Documented the Excel transfer boundary, large-workbook performance root cause, and the viewport-backed grid materialization contract.
+
+### Performance
+
+- Rebuilt workbook dependency indexes once per scan and stopped cloning an entire sheet cell map for every inserted cell; on the profiled workbook, reads fell from about 48 seconds to 3.5–3.9 seconds and no-op merge from 21.6 seconds to about 185 ms.
+- Added row-and-column viewport rendering with lazy row materialization and destructive offscreen cleanup. The 500 × 26 sheet now keeps about 31–45 rows and 806–1,170 inputs mounted instead of 13,000 inputs.
+- Fixed keyboard-navigation stalls at viewport boundaries by preserving the logical cell registry, updating mounted inputs incrementally, coalescing scroll reconciliation across key-repeat runs, and preventing browser focus from centering each target row. The profiled 500 × 26 sheet no longer pauses for 0.6–0.7 seconds while moving with arrow keys.
+- Fixed blank neighboring cells during sustained vertical navigation with a lightweight visible-row preview, bounded navigation-time row reclamation, and post-burst active-row stabilization. A 60-step browser run kept 32 rows mounted during movement and measured 37 ms p50 / 60 ms p95 / 69 ms max control round trips.
+- Fixed the active-cell selection frame lagging behind sustained arrow navigation by synchronizing active identity, the single DOM active marker, and overlay geometry in the navigation fast path. A 100-step browser run had no frame/cell mismatches and kept 34 rows mounted.
+- Reduced horizontal key-repeat latency by skipping redundant full active-cell UI synchronization on navigation-generated focus events and reconciling the final cell once after the burst. The profiled rightward average improved from 26.8 ms to 15.9 ms, while leftward navigation averaged 18.1 ms.
+
+### Verification
+
+- Passed XLS/XLSX conversion and server-boundary tests, `npm run check`, `npm run build:frontend`, all 18 reference runtime-formula regressions, and a local browser import/edit/recalculate/export flow at desktop and 390 px widths.
+- Passed focused dependency, snapshot, grid, viewport, and unmounted-formula tests; profiled the affected workbook through browser DOM counts, PostgreSQL statistics, structured server timings, and a V8 CPU sample.
+- Passed 23 focused navigation/selection/viewport tests, static checks, the frontend build, and mixed browser navigation through `A1 → Z1 → A1 → A46 → A1` while keeping 31–48 rows mounted.
+- Passed 12 focused navigation/viewport tests, static checks, the frontend build, and browser verification that visible row values remain present both during and after uninterrupted Arrow Down movement.
+- Passed 13 focused navigation/viewport tests, the frontend build, and 100 sampled Arrow Down transitions with the active frame aligned on every step through `A102`.
+- Passed 22 focused keyboard/navigation/viewport tests, the frontend build, horizontal browser runs through `A1 → Z1 → A1`, and a 60-step downward regression run with the frame and active cell aligned.
+
+## 2026-07-29
+
+### Fixed
+
+- Authenticated Runtime V2 workbook requests now use the shared app auth transport, preventing HTTP 401 during rollout and projection loading while preserving access-token refresh and retry behavior.
+- Prevented stale legacy workbook snapshots from reducing an AI cell's dependency version or replacing its current dependency signature during runtime merge and serialized persistence.
+- Persisted accepted durable AI queue tokens before no-wait snapshots, so nested dependency jobs and their provider results use the same dependency identity.
+- Aligned async AI run-token signatures with the full persisted dependency snapshot while keeping durable job payloads compact.
+- Scoped explicit manual and force AI refreshes to requested cells so downstream refreshes no longer restart resolved upstream AI formulas.
+- Preserved accepted and newer compatible dependency tokens when provider results are applied to source cells.
+- Fixed mention-bearing AI and media formulas failing with `EXPLICIT_MENTION_PATTERN is not defined` by routing mention replacement through the shared dependency parser.
+
+### Documentation
+
+- Documented the Runtime V2 client auth-header regression, root cause, fix, and local verification.
+- Documented the recurring legacy AI dependency-token rollback, the monotonic merge invariant, targeted workbook recovery, and the requirement to verify V2 compute progression before explicit cutover.
+- Documented the async AI dependency-scope contract and the explicit-target refresh boundary.
+- Documented the shared mention-expansion contract and live IMAGE recovery.
+
+### Verification
+
+- Passed the Runtime V2 client and app-auth client tests, dependency entrypoint checks, all 48 runtime-workbook merge tests including PostgreSQL persistence coverage, accepted-job/token regressions, all 18 reference runtime-formula regression tests, the docs build, and authenticated local nested-dependency workbook checks.
+
+## 2026-07-25
+
+### Changed
+
+- Added exclusive `v2-only` workbook authority: development defaults to V2, legacy compute/repair is rejected, kill switches do not fall back, and workbook saves synchronize authoring directly into Runtime V2.
+- Added guarded one-way cutover that imports and verifies all authoring before removing `runtimeWorkbook` and `runtimeUpdatedAt`; unsupported formulas now remain visible V2 failures instead of falling back.
+
+### Fixed
+
+- Made unchanged Runtime V2 authoring synchronization idempotent and prevented startup/document normalization from recreating an empty legacy runtime snapshot after V2-only cutover.
+
+### Verification
+
+- Passed focused client and PostgreSQL authority/migration tests, the frontend build, static checks, and local browser cell-state verification for raw, formula, AI value, AI list/spill, and image artifact cells.
+- Replayed an interrupted downstream chain exclusively through V2 compute commands and confirmed all cells resolved after reopen, with no legacy snapshot fields or `sheets.computeGrid` calls.
+
+## 2026-07-24
+
+### Added
+
+- Added the complete isolated Runtime V2 backend architecture under `/api/v2`, including transactional graph/projections, durable command delivery, AI/spill verified apply, artifacts, approvals, virtual/mobile runs, schedules, channels, rollout/governor controls, quotas, enterprise audit/retention/restore, schema registry, package governance, connector apps, and sandbox fixtures.
+- Added tenant/workspace-scoped identities, private artifact dedupe, least-privilege service IAM, provider/channel/package policies, package capability-escalation review, operator approval gates for schedules and channel effects, connector secret-ref rotation, and effect-safe restore contracts.
+- Added workbook UI cutover to Runtime V2 behind an explicit stored execution rollout, including V2 projection loading, authoring sync, compute dispatch, and immutable image artifact rendering.
+
+### Fixed
+
+- Kept portable virtual-formula AI payload construction usable without a connected database while preserving active dependency-job checks whenever the runtime database is connected.
+- Registered Runtime V2 AI jobs in the dedicated worker, prevented dependency changes from reusing older AI operations, and versioned compute command identity across evaluator revisions.
+- Added typed passthrough for direct-reference formulas such as `=@B1`.
+- Moved Runtime V2 artifact provider execution outside the sheet transaction, preventing a nested advisory-lock deadlock while preserving verified artifact apply.
+- Enforced stored Runtime V2 authority on workbook saves and rejected legacy `sheets.computeGrid` calls for cut-over workbooks.
+
+### Documentation
+
+- Documented the local workbook failure where mention expansion references an unavailable `EXPLICIT_MENTION_PATTERN`, leaving mention-bearing AI and media cells in error or pending state; no behavior change was applied.
+- Documented the local AI-result apply failure where a pending cell's dependency token rolled back during snapshot persistence, causing a correct provider result to be rejected as `sheet_result_not_applied`; no behavior change was applied.
+- Documented the first workbook UI cutover contract, rollback boundary, dependency-aware operation identity, and artifact execution boundary.
+
+### Verification
+
+- Passed `npm run check`, 70 focused Runtime V2/parser/spill tests, the 10,000 mixed-operation admission gate, and all 18 reference runtime-formula regression tests.
+- Verified the local cutover workbook in the browser on port 3401: the direct reference, two AI translations, and image formula all resolved from Runtime V2 projections; the loaded frontend made no legacy compute calls.
+- Passed targeted PostgreSQL Runtime V2 assertions for string-reference formulas, dependency-sensitive AI operation identity, and image artifact projection.
+
 ## 2026-06-29
 
 ### Fixed
 
+- Fixed merged workbook reads dropping pending runtime state for formula/AI cells when `runtimeWorkbook` stored the runtime projection as an empty raw pending snapshot, preserving formula source while allowing pending status to remain visible to server/client reads.
+- Fixed generated AI list/table spill rows being reused while their source cell was still pending or stale, and clear old spill rows while the source waits or computes so downstream cells wait for fresh output instead of consuming old values.
+- Fixed repeated AI chat provider calls for the same failed cell parameters by reusing a recent failed dedupe entry during a short cooldown instead of immediately enqueueing another identical job on every compute tick.
+- Fixed legacy runtime snapshots that could replace durable AI formula sources with empty raw cells, and stopped treating canceled retry jobs as reusable work so cells can enqueue a replacement retry and settle visibly.
+- Fixed production AI runtime churn where skipped/canceled jobs could be cached as empty responses, pending placeholders could block new AI jobs, runtime snapshots lost auto `aiMode`, and same-cell prompt-hash drift could enqueue duplicate provider calls for the same source version.
+- Fixed legacy completed AI jobs with missing prompt context being reused as valid results when they only contained scalar artifacts such as `1000` or timestamp-like values, so descriptive AI cells recompute instead of showing stale scalar answers.
 - Fixed empty cells set to AI value mode with `Cmd/Ctrl+2` reverting to plain text after commit/save by preserving metadata-only AI cells.
 
 ### Documentation
 
+- Expanded the Runtime V2 blueprint with a queue-first internal service architecture, service-owned command/event queues, durable retry/delay semantics, and explicit rules against using timers or read endpoints for core runtime progress.
+- Hardened the Runtime V2 blueprint through five architecture review cycles, adding a minimal enterprise service topology, security/isolation model, production operability model, use-case mapping to one runtime primitive, forbidden patterns, acceptance gates, and a Runtime V2 definition of done.
+- Added a Runtime V2 use case validation catalog covering formulas, channel formulas/connectors, AI providers, attachments/artifacts, workbook UI actions, mobile/operator actions, virtual formula/package flows, jobs/queues, and golden workflows for architecture applicability checks.
+- Expanded the Runtime V2 use case validation catalog with postmortem-derived high-risk regression cases for AI job apply/dedupe, pending runtime merge, spill freshness, mobile polling, virtual formula portability, manual media artifacts, scheduled/HITL actions, UI projection, channels, and operations retention.
+- Added a Runtime V2 blueprint coverage audit against the validation catalog, identifying hardening requirements for provider capability errors, authoring/UI projection contracts, voice call state, portable multi-output packages, and retention/DLQ cleanup.
+- Added a Runtime V2 data model normalization review that assigns canonical ownership for source, runtime state, dependencies, operations, jobs, commands, artifacts, cache, events, and read models while marking artifact refs and command rows as rebuildable/transport-only indexes instead of extra sources of truth.
+- Added Runtime V2 10k concurrent work stress gates covering status/projection fanout, provider throttling, mutation contention, spill fanout, artifact pressure, retry/DLQ amplification, per-owner limits, retry budgets, circuit breakers, projection coalescing, and polling-is-read-only guarantees.
+- Added an AWS-level CTO readiness review to the Runtime V2 blueprint covering blast-radius modeling, quota/cost guardrails, RPO/RTO restore proof, service IAM, schema/event evolution, game days, kill switches, hot-partition detection, and cost attribution gates.
+- Added a Notion-level product architecture review to the Runtime V2 blueprint covering workspace-native permissions, collaborative editing safety, package trust, user-facing history/lineage, graceful runtime states, share-link revocation, and recovery commands.
+- Added a GitHub-level developer platform review to the Runtime V2 blueprint covering schema registries, versioned APIs, package lifecycle controls, reviewable automation changes, Actions-like run logs, connector app trust, enterprise audit/policies, and sandbox contract fixtures.
+- Added a staged Runtime Core first delivery plan from a 10-user MVP through durable queues, product beta, 10k-operation scale runtime, and enterprise platform, including component/service and queue-family split tables by stage.
+- Added Runtime V2 service API surface definitions for each core service, separating public `api-control` endpoints, internal command/event handlers, operator/admin endpoints, and stage availability.
+- Added a Runtime V2 WebSocket/SSE/mobile push contract that limits realtime delivery to authorized projection events, defines event envelopes, subscription scopes, gap recovery, slow-client backpressure, and forbids runtime progress from delivery channels.
+- Consolidated remaining Runtime V2 architecture notes into the blueprint, including database transaction/state-machine rules, AWS managed-service mapping, MicroMQ/RabbitMQ applicability, and detailed durable `RUN_AT`/`RUN_ON` schedule records and occurrence execution.
+- Added Runtime V2 mention error protection rules requiring one shared frontend/backend parser output, canonical mention tokens, structured validation for unknown/ambiguous formula mentions, shared paste/fill shifting, and package export coverage for prompt-mentioned dependencies.
+- Restructured the Runtime V2 blueprint into a short architecture entry point plus focused reference documents for data model/storage, services/API surface, queues/operability, execution contracts, readiness gates, and delivery roadmap.
+- Reframed the Runtime V2 core blueprint as a clean-slate target architecture around an authoritative graph, operation ledger, jobs-as-transport, artifacts/cache/read models, mobile/virtual/scheduled owners, and rollout phases.
+- Expanded the Runtime V2 purpose/goals section to explain the platform mission, product goals, engineering goals, solved architecture problems, and non-goals across workbook/package/schedule/channel/mobile work.
+- Added a direct "What This Architecture Is For" summary to the Runtime V2 core blueprint, covering source-of-truth ownership, service-owned state transitions, async queue handling, shared execution model, failure prevention, and MVP-to-enterprise continuity.
+- Added a Runtime V2 backend replacement goal stating that a backend built from the blueprint must connect to the web frontend and mobile app through explicit authoring, command, projection, realtime, error, auth, and artifact contracts.
+- Added a parallel Runtime V2 API bootstrap under `/api/v2` with health, capabilities, and contracts discovery endpoints so the new backend can be introduced without removing the existing backend.
+- Documented the `/api/v2` switching model for feature-by-feature web/mobile rollout, rollback to existing backend paths, and the rule that old and v2 state must not be mixed for the same runtime owner without an explicit adapter.
+- Started the Runtime V2 Stage 0 backend slice under `/api/v2` with V2-only authoring cell writes, local compute commands for raw values and safe numeric formulas, read-model projections, owner timelines, runtime events, and tests for the contract/router layer.
+- Added Runtime V2 Stage 0 batch workbook-grid contracts for batch authoring writes, batch compute by explicit cell ids or ranges, and batch projection reads while keeping all state isolated in `runtime_v2_*` collections.
+- Added Runtime V2 Stage 0 dependency planning for batch compute so `/api/v2` expands same-sheet authored dependencies, executes cells in topological order, and rejects dependency cycles before execution.
+- Added Runtime V2 Stage 0 stale propagation so source edits mark downstream V2 nodes `waiting`, clear stale output refs from projections, and record `runtime_v2.node_waiting_dependency` events.
+- Added Runtime V2 Stage 0 command/outbox rows so compute endpoints create durable `runtime_v2_commands` with idempotency keys before inline processing, preparing the same API contract for later worker/broker execution.
+- Added Runtime V2 Stage 0 worker command APIs for reading commands, claiming the next due command with a lease, processing the next command, and idempotently processing a specific command while preserving stored results for repeat calls.
+- Added Runtime V2 Stage 0 command lifecycle controls for retry, cancel, and dead-letter recovery, including terminal `canceled`/`dead_lettered` states and durable `notBeforeAt` retry timing.
+- Added a Runtime V2 Stage 0 realtime event feed under `/api/v2/realtime/.../events` that returns owner-scoped projection event envelopes with cursors and snapshot-refetch recovery without allowing delivery reads to advance runtime state.
+- Added monotonic Runtime V2 projection sequencing so workbook-cell projections expose numeric per-owner `projectionVersion`/`projectionSequence`, while `projectionFingerprint` remains the content hash for dedupe and diagnostics.
+- Added a Runtime V2 projection sequence allocator collection so owner replay versions are allocated through `runtime_v2_projection_sequences` instead of being inferred from stale read-model state.
+- Added Runtime V2 Stage 0 command/event schema versioning with persisted `schemaVersion: 1`, contract discovery, and poison-message handling that dead-letters unsupported command schemas before execution.
+- Documented the workbook runtime execution map across source edits, dependency signatures, compute targets, AI job dedupe, async result application, runtime mutation, websocket patches, caches, and repeated-call debugging.
+- Documented the production B1 observation showing pending runtime merge loss, repeated downstream pending writes, and the extra B3 timeout/retry.
+- Documented the AI list/table spill source-freshness fix for workbook `4621ac924e8e7675733e3b22`.
+- Documented the production AI queue/cache root causes and final bounded recompute verification for workbook `4621ac924e8e7675733e3b22`.
 - Documented the production AI supersede spill-propagation investigation for workbook `4621ac924e8e7675733e3b22`, including the stale `B18/B19` error chain and `B27/B28` empty-input pending pattern.
 
 ## 2026-06-28

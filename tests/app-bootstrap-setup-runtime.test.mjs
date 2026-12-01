@@ -176,6 +176,7 @@ test('scheduleStartupRecompute uses longer delay when server push is connected',
 function createBootstrapApp(overrides = {}) {
   const calls = [];
   const app = {
+    grid: {},
     sheetDocumentId: 'doc-1',
     activeSheetId: 'sheet-1',
     tableWrap: {

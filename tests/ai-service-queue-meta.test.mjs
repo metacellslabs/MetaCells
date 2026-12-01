@@ -94,6 +94,67 @@ test('AIService requestAsk sends compact prepared queue meta', async () => {
   assert.equal(capturedQueueMeta.refreshNonce, '');
 });
 
+test('AIService reports the accepted durable queue token before enqueue wait settles', async () => {
+  let acceptedQueueMeta = null;
+  const service = new AIService(makeStorage(), () => {}, {
+    sheetDocumentId: 'doc-1',
+    getActiveSheetId: () => 'sheet-1',
+    acceptedOnlyTransport: true,
+    onAccepted(queueMeta) {
+      acceptedQueueMeta = queueMeta;
+    },
+  });
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChatAccepted = () => Promise.resolve({
+    accepted: true,
+    jobId: 'job-1',
+  });
+
+  const value = service.ask('translate dependency', {
+    queueMeta: {
+      formulaKind: 'ask',
+      sourceCellId: 'D7',
+      sourceVersion: 1,
+      dependencyVersion: 4,
+      dependencySignature: 'dependency-v4',
+    },
+  });
+
+  assert.equal(value, '...');
+  await service.waitForPendingRequests();
+  assert.equal(acceptedQueueMeta.sourceCellId, 'D7');
+  assert.equal(acceptedQueueMeta.dependencyVersion, 4);
+  assert.equal(acceptedQueueMeta.dependencySignature, 'dependency-v4');
+});
+
+test('AIService does not debounce runtime continuation asks', async () => {
+  let requestCount = 0;
+  const service = new AIService(makeStorage(), () => {}, {
+    sheetDocumentId: 'doc-1',
+    getActiveSheetId: () => 'sheet-1',
+  });
+  service.autoDebounceActive = true;
+  service.enrichPromptWithFetchedUrls = (prompt) => Promise.resolve(prompt);
+  service.requestChat = () => {
+    requestCount += 1;
+    return Promise.resolve('Runtime result');
+  };
+
+  const value = service.ask('continue after dependency', {
+    queueMeta: {
+      formulaKind: 'person',
+      sourceCellId: 'H1',
+      triggerReason: 'ai-result-apply',
+      triggeredBy: 'auto',
+    },
+  });
+
+  assert.equal(value, '...');
+  assert.deepEqual(service.queuedAutoRequests, {});
+  await service.waitForPendingRequests();
+  assert.equal(requestCount, 1);
+});
+
 test('AIService force refresh adds a refresh nonce for durable dedupe', async () => {
   let capturedQueueMeta = null;
   const service = new AIService(makeStorage(), () => {}, {

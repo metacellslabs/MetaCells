@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { bindDelegatedCellShellEvents } from '../imports/ui/metacell/runtime/keyboard-cell-shell-runtime.js';
+import {
+  bindDelegatedCellShellEvents,
+  isViewportNavigationFocus,
+} from '../imports/ui/metacell/runtime/keyboard-cell-shell-runtime.js';
 
 function createClassList(names = []) {
   const values = new Set(names);
@@ -147,4 +150,29 @@ test('native dblclick is ignored after second click handled the same gesture', (
     ['startEditingCell', 'D4', { forceOverlay: true }],
     ['syncEditorOverlay'],
   ]);
+});
+
+test('viewport navigation focus skips the repeated heavy active-cell sync', () => {
+  const input = { id: 'C7' };
+  const app = {
+    activeInput: input,
+    viewportNavigationActiveCellId: 'c7',
+  };
+
+  assert.equal(isViewportNavigationFocus(app, input), true);
+  assert.equal(isViewportNavigationFocus(app, { id: 'C7' }), false);
+  app.viewportNavigationActiveCellId = 'D7';
+  assert.equal(isViewportNavigationFocus(app, input), false);
+});
+
+test('delegated focusin leaves viewport navigation on the lightweight path', () => {
+  const table = createTable();
+  const { cell, input } = createTargetCell('E8', table);
+  const app = bindApp(table, input);
+  app.activeInput = input;
+  app.viewportNavigationActiveCellId = 'E8';
+
+  table.listeners.focusin(createEvent(cell));
+
+  assert.deepEqual(app.calls, []);
 });

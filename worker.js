@@ -30,6 +30,8 @@ import './imports/api/email/index.js';
 import './imports/api/files/index.js';
 import './imports/api/jobs/index.js';
 import './imports/api/provider-packages/index.js';
+import './imports/api/runtime-v2/core.js';
+import { startRuntimeV2CommandWorker } from './imports/api/runtime-v2/worker.js';
 import './imports/api/schedules/index.js';
 import './imports/api/settings/index.js';
 import './imports/api/sheets/index.js';
@@ -45,6 +47,7 @@ const WORKER_INDEX = String(process.env.METACELLS_WORKER_INDEX || '').trim();
 const WORKER_COUNT = String(process.env.METACELLS_WORKER_COUNT || '').trim();
 const WORKER_STARTUP_TIMEOUT_MS = 30_000;
 let shuttingDown = false;
+let runtimeV2Worker = null;
 let keepWorkerAliveResolve = null;
 let keepWorkerAliveTimer = null;
 
@@ -80,6 +83,7 @@ function getDatabasePaths() {
 function shutdownWorker(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (runtimeV2Worker) void runtimeV2Worker.stop();
   logOperationalEvent('warn', 'worker', 'shutdown.begin', {
     signal: String(signal || 'unknown'),
     pid: process.pid,
@@ -163,6 +167,11 @@ async function main() {
   });
   if (getJobSettingsSync().workerEnabled) {
     startJobsWorker();
+    runtimeV2Worker = startRuntimeV2CommandWorker({
+      workerId: `${WORKER_INSTANCE_ID}:runtime-v2`,
+      isEnabled: () => getJobSettingsSync().workerEnabled,
+      onError: (error) => logOperationalError('worker', 'runtime_v2.command_worker_failed', error),
+    });
   }
   startChannelPollingWorker();
 

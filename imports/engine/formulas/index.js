@@ -326,12 +326,30 @@ export function buildFormulaContext(engine, executionContext) {
                   payloadHash,
                 )
               : { claimed: true };
+          if (cellId === 'H1') {
+            console.info('[effectful-formula] claim', {
+              formula: definition.name,
+              sheetId,
+              cellId,
+              claimed: !!(effectClaim && effectClaim.claimed),
+              status: effectClaim && effectClaim.operation && effectClaim.operation.status,
+              operationName,
+            });
+          }
           if (!effectClaim.claimed) {
             const cachedResult =
               engine &&
               typeof engine.getEffectfulFormulaCachedResult === 'function'
                 ? engine.getEffectfulFormulaCachedResult(sheetId, cellId)
                 : '';
+            if (cellId === 'H1') {
+              console.info('[effectful-formula] cached-result', {
+                formula: definition.name,
+                sheetId,
+                cellId,
+                cachedResult: String(cachedResult || '').slice(0, 120),
+              });
+            }
             if (
               engine &&
               typeof engine.shouldRetryEffectfulFormulaCachedResult === 'function' &&
@@ -359,12 +377,29 @@ export function buildFormulaContext(engine, executionContext) {
                       payloadHash,
                     )
                   : { claimed: true };
+              if (cellId === 'H1') {
+                console.info('[effectful-formula] retry-claim', {
+                  formula: definition.name,
+                  sheetId,
+                  cellId,
+                  claimed: !!(effectClaim && effectClaim.claimed),
+                  status:
+                    effectClaim && effectClaim.operation && effectClaim.operation.status,
+                });
+              }
             } else {
               return cachedResult;
             }
           }
         }
         try {
+          if (cellId === 'H1') {
+            console.info('[effectful-formula] execute', {
+              formula: definition.name,
+              sheetId,
+              cellId,
+            });
+          }
           return definition.execute({
             args,
             engine,

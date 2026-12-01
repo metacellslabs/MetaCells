@@ -78,7 +78,7 @@ export function isExplicitAsyncAIFormula(rawValue, metaValue) {
   if (getAIResultMode(rawValue, metaValue)) return true;
   const raw = String(rawValue == null ? '' : rawValue).trim();
   if (!raw || raw.charAt(0) !== '=') return false;
-  return /(^|[^A-Za-z0-9_])(askAI|listAI|tableAI|recalc|update|append|VECSEARCH|VECLOOKUPS|IMAGE|VIDEO|AUDIO|MUSIC|SAY|CREATE_CONTENT)\s*\(/i.test(
+  return /(^|[^A-Za-z0-9_])(askAI|listAI|tableAI|recalc|update|append|VECSEARCH|VECLOOKUPS|PERSON|IMAGE|VIDEO|AUDIO|MUSIC|SAY|CREATE_CONTENT)\s*\(/i.test(
     raw.substring(1),
   );
 }

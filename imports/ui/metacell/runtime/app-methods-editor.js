@@ -270,8 +270,8 @@ export function installEditorMethods(SpreadsheetApp) {
     bindFormulaBarEventsRuntime(this);
   };
 
-  SpreadsheetApp.prototype.bindGridInputEvents = function () {
-    bindGridInputEventsModernRuntime(this);
+  SpreadsheetApp.prototype.bindGridInputEvents = function (options) {
+    bindGridInputEventsModernRuntime(this, options);
   };
 
   SpreadsheetApp.prototype.isDirectTypeKey = function (event) {

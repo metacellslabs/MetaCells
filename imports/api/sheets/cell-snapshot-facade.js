@@ -40,16 +40,12 @@ export function setWorkbookCellRecord(
   if (!normalizedSheetId || !normalizedCellId) return null;
 
   const existingSheet = getWorkbookSheetRecord(workbook, normalizedSheetId);
-  const nextSheet = {
-    ...(existingSheet || {}),
-    ...sheetPatch,
-    cells: {
-      ...(getWorkbookSheetCells(workbook, normalizedSheetId) || {}),
-    },
-  };
-  nextSheet.cells[normalizedCellId] = cellValue;
-  workbook.sheets[normalizedSheetId] = nextSheet;
-  return nextSheet.cells[normalizedCellId];
+  const targetSheet = existingSheet || { cells: {} };
+  Object.assign(targetSheet, sheetPatch);
+  if (!isPlainObject(targetSheet.cells)) targetSheet.cells = {};
+  targetSheet.cells[normalizedCellId] = cellValue;
+  if (!existingSheet) workbook.sheets[normalizedSheetId] = targetSheet;
+  return targetSheet.cells[normalizedCellId];
 }
 
 export function deleteWorkbookCellRecord(workbookValue, sheetId, cellId) {
@@ -63,12 +59,7 @@ export function deleteWorkbookCellRecord(workbookValue, sheetId, cellId) {
     return false;
   }
 
-  const nextCells = { ...existingCells };
-  delete nextCells[normalizedCellId];
-  workbook.sheets[normalizedSheetId] = {
-    ...existingSheet,
-    cells: nextCells,
-  };
+  delete existingCells[normalizedCellId];
   return true;
 }
 

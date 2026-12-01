@@ -4,6 +4,7 @@ import { rpc } from '../../../../lib/rpc-client.js';
 import { subscribeServerEvents } from '../../../../lib/transport/ws-client.js';
 import { createCellContentStore } from '../../metacell/runtime/cell-content-store.js';
 import { requestRecompute } from '../../metacell/runtime/command-recompute-facade.js';
+import { loadRuntimeV2SheetDocument } from '../../metacell/runtime/runtime-v2-client.js';
 import '../../../../client/styles/shell.css';
 import '../../../../client/styles/toolbar.css';
 import '../../../../client/styles/workbook.css';
@@ -165,6 +166,7 @@ export function SheetPage({
   const [isCellInspectorOpen, setIsCellInspectorOpen] = useState(false);
   const [activeWorkbookSidebar, setActiveWorkbookSidebar] = useState('');
   const [isRenaming, setIsRenaming] = useState(false);
+  const [isExportingXlsx, setIsExportingXlsx] = useState(false);
   const [bgColorCustomValue, setBgColorCustomValue] = useState('#fff7cc');
   const [retryStuckUiState, setRetryStuckUiState] = useState({
     active: false,
@@ -418,6 +420,37 @@ export function SheetPage({
       notifyAppError(error.reason || error.message || 'Failed to rename metacell');
     });
   };
+  const handleExportXlsx = async () => {
+    if (isExportingXlsx || !storageRef.current) return;
+    setIsExportingXlsx(true);
+    try {
+      const { exportWorkbookToXlsx } = await import('../../../lib/excel-workbook-transfer.js');
+      const exported = await exportWorkbookToXlsx(storageRef.current.snapshot(), {
+        fileName: String(workbookName || (sheet && sheet.name) || 'MetaCells workbook')
+      });
+      const blob = new Blob([exported.buffer], {
+        type: exported.mimeType
+      });
+      const href = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = exported.fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(href), 1000);
+      notifyAppMessage({
+        tone: 'success',
+        title: 'Excel workbook exported',
+        body: exported.fileName
+      });
+    } catch (error) {
+      notifyAppError(error && (error.reason || error.message) ? String(error.reason || error.message) : 'Failed to export Excel workbook.');
+    } finally {
+      setIsExportingXlsx(false);
+    }
+  };
   useEffect(() => {
     if (isLoading || !sheet || appRef.current) return;
     let cancelled = false;
@@ -473,6 +506,8 @@ export function SheetPage({
             }
           }
         });
+        appRef.current.runtimeAuthority = String(sheet.runtimeAuthority || 'legacy');
+        appRef.current.runtimeV2Rollout = sheet.runtimeV2Rollout || null;
         window.__debugApp = appRef.current;
         window.__debugStorage = storageRef.current;
         window.__debugSyncController = null;
@@ -497,9 +532,13 @@ export function SheetPage({
               documentRevision: initialDocumentRevision,
               runtimeRevision: initialRuntimeRevision,
               appliedSyncKey: initialRuntimeRevision || initialDocumentRevision,
+              runtimeAuthority: String(sheet.runtimeAuthority || 'legacy'),
               canApplyRemoteWorkbook: () => canApplyRemoteWorkbook(),
               applyRemoteSheetData: sheetData => applyRemoteSheetDataToRuntime(sheetData),
-              fetchRemoteSheetData: () => rpc('sheets.one', sheetId),
+              fetchRemoteSheetData: () =>
+                rpc('sheets.one', sheetId).then(nextSheet =>
+                  loadRuntimeV2SheetDocument(nextSheet)
+                ),
               onStateChange: () => {
                 if (!appRef.current) return;
                 if (typeof appRef.current.syncEditorOverlay === 'function') {
@@ -1108,7 +1147,7 @@ export function SheetPage({
           </aside>
         </main>
         <footer className="sheet-footer">
-          <WorkbookTabBar workbookUiState={workbookUiState} appRef={appRef} publishedMode={publishedMode} isPreparingPublishDialog={publishFlow.isPreparingPublishDialog || publishFlow.isPreparingVirtualFormulaPublishDialog} onOpenPublishDialog={publishFlow.handleOpenPublishDialog} onPublishActiveVirtualFormula={publishFlow.handlePublishActiveVirtualFormula} activeVirtualFormulaUi={publishFlow.activeVirtualFormulaUi} />
+          <WorkbookTabBar workbookUiState={workbookUiState} appRef={appRef} publishedMode={publishedMode} isPreparingPublishDialog={publishFlow.isPreparingPublishDialog || publishFlow.isPreparingVirtualFormulaPublishDialog} onExportXlsx={handleExportXlsx} isExportingXlsx={isExportingXlsx} onOpenPublishDialog={publishFlow.handleOpenPublishDialog} onPublishActiveVirtualFormula={publishFlow.handlePublishActiveVirtualFormula} activeVirtualFormulaUi={publishFlow.activeVirtualFormulaUi} />
         </footer>
         <WorkbookPublishDialog isOpen={publishFlow.isPublishDialogOpen} initialTitle={publishFlow.publishDialogTitle} initialImages={publishFlow.publishDialogInitialImages} submitting={publishFlow.isPublishingWorkbook} onClose={publishFlow.handleClosePublishDialog} onSubmit={publishFlow.handleSubmitPublishDialog} />
         <VirtualFormulaPublishDialog isOpen={!!publishFlow.virtualFormulaPublishDialogState} initialFormulaName={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialFormulaName : ''} initialTitle={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialTitle : ''} initialDescription={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialDescription : ''} initialTags={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialTags : []} initialInputs={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialInputs : []} initialOutputs={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.initialOutputs : []} initialFileDependencies={publishFlow.virtualFormulaPublishDialogState ? publishFlow.virtualFormulaPublishDialogState.fileDependencies : []} submitting={publishFlow.isPublishingVirtualFormula} onClose={publishFlow.handleCloseVirtualFormulaPublishDialog} onSubmit={publishFlow.handleSubmitVirtualFormulaPublishDialog} />

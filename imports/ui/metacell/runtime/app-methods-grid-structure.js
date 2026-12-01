@@ -79,8 +79,8 @@ export function installGridStructureMethods(SpreadsheetApp) {
     applyActiveSheetLayoutRuntime(this);
   };
 
-  SpreadsheetApp.prototype.refreshGridReferences = function () {
-    refreshGridReferencesRuntime(this);
+  SpreadsheetApp.prototype.refreshGridReferences = function (options) {
+    refreshGridReferencesRuntime(this, options);
   };
 
   SpreadsheetApp.prototype.getMountedInputs = function () {

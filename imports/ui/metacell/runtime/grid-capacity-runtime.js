@@ -5,8 +5,10 @@ import {
   GRID_ROWS,
 } from './constants.js';
 import { GridManager } from './grid-manager.js';
+import { columnIndexToLabel } from './grid-cell-runtime.js';
 
-export function refreshGridReferences(app) {
+export function refreshGridReferences(app, options) {
+  var opts = options && typeof options === 'object' ? options : {};
   var detachedRows =
     app && app.detachedRowsByIndex && typeof app.detachedRowsByIndex === 'object'
       ? app.detachedRowsByIndex
@@ -29,14 +31,35 @@ export function refreshGridReferences(app) {
     );
   }
   app.inputs = inputs;
-  app.cellIds = app.inputs.map(function (elm) {
-    return elm.id;
-  });
+  if (opts.rebuildLogicalCellIds !== false || !Array.isArray(app.cellIds)) {
+    app.cellIds = [];
+    var columnCount = Math.max(
+      0,
+      Number(app.gridCols || (app.grid && app.grid.cols) || 0),
+    );
+    for (
+      var logicalRowIndex = 1;
+      logicalRowIndex <= rowCount;
+      logicalRowIndex++
+    ) {
+      for (
+        var logicalColumnIndex = 1;
+        logicalColumnIndex <= columnCount;
+        logicalColumnIndex++
+      ) {
+        app.cellIds.push(
+          columnIndexToLabel(logicalColumnIndex) + String(logicalRowIndex),
+        );
+      }
+    }
+  }
   app.inputById = {};
   app.inputs.forEach(function (input) {
     app.inputById[input.id] = input;
   });
-  if (app.formulaEngine) app.formulaEngine.cellIds = app.cellIds;
+  if (app.formulaEngine && app.formulaEngine.cellIds !== app.cellIds) {
+    app.formulaEngine.cellIds = app.cellIds;
+  }
 }
 
 export function getMountedInputs(app) {
@@ -135,10 +158,6 @@ export function ensureGridCapacityForCellIds(app, cellIds) {
 }
 
 function ensureGridCapacityForBounds(app, maxRow, maxCol) {
-  if (typeof app.remountAllViewportRows === 'function') {
-    app.remountAllViewportRows();
-  }
-
   var previousRows = app.gridRows;
   var previousCols = app.gridCols;
   var nextRows = Math.max(app.gridRows, maxRow);

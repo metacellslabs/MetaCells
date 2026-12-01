@@ -171,11 +171,37 @@ export function focusGridCellInput(input) {
   if (!input) return false;
   var focusProxy = getGridCellFocusProxy(input);
   if (focusProxy && typeof focusProxy.focus === 'function') {
-    focusProxy.focus();
+    try {
+      focusProxy.focus({ preventScroll: true });
+    } catch (_error) {
+      focusProxy.focus();
+    }
+    if (
+      input.parentElement &&
+      typeof input.parentElement.scrollIntoView === 'function'
+    ) {
+      input.parentElement.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      });
+    }
     return true;
   }
   if (typeof input.focus === 'function') {
-    input.focus();
+    try {
+      input.focus({ preventScroll: true });
+    } catch (_error) {
+      input.focus();
+    }
+    if (
+      input.parentElement &&
+      typeof input.parentElement.scrollIntoView === 'function'
+    ) {
+      input.parentElement.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      });
+    }
     return true;
   }
   return false;

@@ -7,6 +7,7 @@ import { FormulaEngine } from '../imports/engine/formula-engine.js';
 import { AIService } from '../imports/ui/metacell/runtime/ai-service.js';
 import { resolveAISpillSourceCellDisplay } from '../imports/ui/metacell/runtime/ai-spill-controls-runtime.js';
 import { CELL_STATUSES, getCellStatusName } from '../imports/lib/cell-state.js';
+import { clearGeneratedCellsForPendingAISpillSource } from '../imports/api/sheets/server/compute.js';
 
 function createListWorkbook() {
   return {
@@ -53,6 +54,131 @@ test('AI list cache hit keeps data rows in runtime spill matrix', () => {
     ['four'],
     ['five'],
   ]);
+});
+
+test('AI list applied async result rebuilds runtime spill matrix without a new request', () => {
+  const storage = new StorageService(new WorkbookStorageAdapter(createListWorkbook()));
+  const aiService = new AIService(storage, () => {
+    throw new Error('AI request should not be enqueued for an applied result');
+  }, {});
+  aiService.setMode('auto');
+  const engine = new FormulaEngine(
+    storage,
+    aiService,
+    () => storage.readTabs(),
+    ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9'],
+  );
+  const runtimeMeta = {};
+
+  const value = engine.evaluateCell('sheet-1', 'A3', {}, {
+    runtimeMeta,
+    appliedAIResultsByCell: {
+      'sheet-1:A3': 'one\ntwo\nthree\nfour\nfive',
+    },
+  });
+
+  assert.equal(value, 'one\ntwo\nthree\nfour\nfive');
+  assert.deepEqual(runtimeMeta.spillMatrix, [
+    ['one'],
+    ['two'],
+    ['three'],
+    ['four'],
+    ['five'],
+  ]);
+});
+
+test('AI prompt with pending context placeholder does not enqueue a request', () => {
+  const workbook = {
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    namedCells: {
+      marketer: { sheetId: 'sheet-1', cellId: 'H1' },
+    },
+    sheets: {
+      'sheet-1': {
+        cells: {
+          H1: {
+            source: '=ASK("profile")',
+            sourceType: 'formula',
+            meta: { ai: { resultMode: 'value' } },
+            value: '...',
+            displayValue: '...',
+            state: 'pending',
+            sourceVersion: 1,
+            computedVersion: 1,
+            dependencyVersion: 1,
+          },
+          B6: {
+            source: 'Write outreach as @@marketer',
+            meta: { ai: { resultMode: 'value' } },
+          },
+        },
+      },
+    },
+  };
+  const storage = new StorageService(new WorkbookStorageAdapter(workbook));
+  let requestCount = 0;
+  const aiService = new AIService(storage, () => {
+    requestCount += 1;
+  }, {});
+  aiService.setMode('auto');
+  const engine = new FormulaEngine(
+    storage,
+    aiService,
+    () => storage.readTabs(),
+    ['H1', 'B6'],
+  );
+
+  const value = engine.evaluateCell('sheet-1', 'B6', {}, {});
+
+  assert.equal(value, '...');
+  assert.equal(requestCount, 0);
+});
+
+test('prepared AI context line with pending placeholder is blocked', () => {
+  const storage = new StorageService(new WorkbookStorageAdapter(createListWorkbook()));
+  const aiService = new AIService(storage, () => {}, {});
+  const engine = new FormulaEngine(
+    storage,
+    aiService,
+    () => storage.readTabs(),
+    ['A1', 'A3'],
+  );
+
+  assert.equal(
+    engine.preparedAIPromptHasPendingDependency({
+      userPrompt: 'describe an ICP',
+      systemPrompt: 'Spreadsheet context:\n- marketer: ...',
+      userContent: [],
+    }),
+    true,
+  );
+});
+
+test('AI list parser treats pipe-separated provider output as rows', () => {
+  const storage = {
+    getAIMode() {
+      return 'auto';
+    },
+    getCacheValue() {
+      return undefined;
+    },
+    setCacheValue() {},
+  };
+  const aiService = new AIService(storage, () => {}, {});
+
+  assert.deepEqual(
+    aiService.parseListOptions(
+      'Office ergonomics solutions | Posture-correcting wearables | Smart home office setups | Physical therapy apps | Wellness coaching platforms',
+      5,
+    ),
+    [
+      'Office ergonomics solutions',
+      'Posture-correcting wearables',
+      'Smart home office setups',
+      'Physical therapy apps',
+      'Wellness coaching platforms',
+    ],
+  );
 });
 
 test('AI table parser preserves commas inside plain text cells', () => {
@@ -168,6 +294,31 @@ test('AI list spill reports the first protected target without overwriting it', 
   assert.equal(storage.getCellValue('sheet-1', 'B6'), '');
 });
 
+test('server source patch for generated spill row preserves raw runtime value', () => {
+  const adapter = new WorkbookStorageAdapter({
+    tabs: [{ id: 'sheet-1', name: 'Sheet 1', type: 'sheet' }],
+    sheets: {
+      'sheet-1': {
+        cells: {},
+      },
+    },
+  });
+
+  adapter.applyServerCellPatch('sheet-1', 'B19', {
+    source: 'Aetna',
+    sourceType: 'raw',
+    generatedBy: 'B18',
+    sourceVersion: 1,
+  });
+
+  const cell = adapter.snapshot().sheets['sheet-1'].cells.B19;
+  assert.equal(cell.source, 'Aetna');
+  assert.equal(cell.value, 'Aetna');
+  assert.equal(cell.displayValue, 'Aetna');
+  assert.equal(cell.state, 'resolved');
+  assert.equal(cell.generatedBy, 'B18');
+});
+
 test('computed runtime stores structured spill block metadata', () => {
   const adapter = new WorkbookStorageAdapter(createListWorkbook());
   const storage = new StorageService(adapter);
@@ -197,4 +348,60 @@ test('computed runtime stores structured spill block metadata', () => {
 
   const clearedCell = adapter.snapshot().sheets['sheet-1'].cells.A3;
   assert.equal(clearedCell.runtime.spillBlocked, null);
+});
+
+test('pending AI list source clears previous generated spill rows', () => {
+  const workbook = createListWorkbook();
+  workbook.sheets['sheet-1'].cells.A4 = {
+    source: 'old audience',
+    value: 'old audience',
+    displayValue: 'old audience',
+    state: 'resolved',
+    generatedBy: 'A3',
+  };
+  workbook.sheets['sheet-1'].cells.A5 = {
+    source: 'old nested row',
+    value: 'old nested row',
+    displayValue: 'old nested row',
+    state: 'resolved',
+    generatedBy: 'A4',
+  };
+  const storage = new StorageService(new WorkbookStorageAdapter(workbook));
+
+  const cleared = clearGeneratedCellsForPendingAISpillSource(
+    storage,
+    'sheet-1',
+    'A3',
+    '5 target audiences for: @A1',
+  );
+
+  assert.equal(cleared, 2);
+  assert.equal(storage.getCellValue('sheet-1', 'A4'), '');
+  assert.equal(storage.getGeneratedCellSource('sheet-1', 'A4'), '');
+  assert.equal(storage.getCellValue('sheet-1', 'A5'), '');
+  assert.equal(storage.getGeneratedCellSource('sheet-1', 'A5'), '');
+});
+
+test('pending plain formula does not clear generated spill rows', () => {
+  const workbook = createListWorkbook();
+  workbook.sheets['sheet-1'].cells.A3.meta = null;
+  workbook.sheets['sheet-1'].cells.A4 = {
+    source: 'old audience',
+    value: 'old audience',
+    displayValue: 'old audience',
+    state: 'resolved',
+    generatedBy: 'A3',
+  };
+  const storage = new StorageService(new WorkbookStorageAdapter(workbook));
+
+  const cleared = clearGeneratedCellsForPendingAISpillSource(
+    storage,
+    'sheet-1',
+    'A3',
+    '=A1',
+  );
+
+  assert.equal(cleared, 0);
+  assert.equal(storage.getCellValue('sheet-1', 'A4'), 'old audience');
+  assert.equal(storage.getGeneratedCellSource('sheet-1', 'A4'), 'A3');
 });

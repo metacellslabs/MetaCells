@@ -1,5 +1,8 @@
 import { decodeWorkbookDocument } from './workbook-codec.js';
 import {
+  getCellDisplayValueText,
+  getCellRuntimeValueText,
+  getCellSourceText,
   getCellStateText,
   getWorkbookCellRecord,
 } from './cell-record-helpers.js';
@@ -34,6 +37,51 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function getRuntimeDependencyToken(cellValue) {
+  const cell = isPlainObject(cellValue) ? cellValue : {};
+  const runtime = isPlainObject(cell.runtime) ? cell.runtime : {};
+  return {
+    sourceVersion:
+      Number(runtime.sourceVersion) ||
+      Number(cell.sourceVersion) ||
+      Number(cell.version) ||
+      0,
+    dependencyVersion:
+      Number(runtime.dependencyVersion) ||
+      Number(cell.dependencyVersion) ||
+      0,
+    dependencySignature: String(
+      runtime.dependencySignature != null
+        ? runtime.dependencySignature
+        : cell.dependencySignature || '',
+    ),
+  };
+}
+
+export function isRuntimeDependencyTokenRegression(
+  candidateCellValue,
+  currentCellValue,
+) {
+  const candidate = getRuntimeDependencyToken(candidateCellValue);
+  const current = getRuntimeDependencyToken(currentCellValue);
+  if (
+    candidate.sourceVersion &&
+    current.sourceVersion &&
+    candidate.sourceVersion !== current.sourceVersion
+  ) {
+    return false;
+  }
+  if (current.dependencyVersion > candidate.dependencyVersion) {
+    return true;
+  }
+  return (
+    current.dependencyVersion > 0 &&
+    current.dependencyVersion === candidate.dependencyVersion &&
+    !!current.dependencySignature &&
+    candidate.dependencySignature !== current.dependencySignature
+  );
+}
+
 function mergeRuntimeCellMeta(previousMeta, runtimeMeta) {
   const previous = isPlainObject(previousMeta) ? previousMeta : null;
   const runtime = isPlainObject(runtimeMeta) ? runtimeMeta : null;
@@ -46,6 +94,44 @@ function mergeRuntimeCellMeta(previousMeta, runtimeMeta) {
       ...runtimeVoice,
     },
   };
+}
+
+function isFormulaLikeDocumentCell(cell) {
+  if (!isPlainObject(cell)) return false;
+  const source = getCellSourceText(cell).trim();
+  const sourceType = String(cell.sourceType || '').trim().toLowerCase();
+  const meta = isPlainObject(cell.meta) ? cell.meta : null;
+  return !!(
+    source &&
+    (sourceType === 'formula' ||
+      source.charAt(0) === '=' ||
+      (meta && isPlainObject(meta.ai)))
+  );
+}
+
+function isExplicitEmptyRawRuntimeCell(cell, previousCell) {
+  if (!isPlainObject(cell)) return false;
+  const state = getCellStateText(cell).trim().toLowerCase();
+  const value = getCellRuntimeValueText(cell).trim();
+  const displayValue = getCellDisplayValueText(cell).trim();
+  const isEmptyRuntimeResult = !value && !displayValue;
+  const runtimeVersion = Number(cell.version) || 0;
+  const documentVersion =
+    Number(previousCell && previousCell.version) ||
+    Number(previousCell && previousCell.sourceVersion) ||
+    0;
+  const hasLegacyVersionMismatch =
+    runtimeVersion && documentVersion && runtimeVersion !== documentVersion;
+  const durableSource = getCellSourceText(previousCell).trim();
+  const hasFormulaExpressionSource = durableSource.charAt(0) === '=';
+  return (
+    Object.prototype.hasOwnProperty.call(cell, 'source') &&
+    getCellSourceText(cell).trim() === '' &&
+    String(cell.sourceType || '').trim().toLowerCase() === 'raw' &&
+    state === 'stale' &&
+    isEmptyRuntimeResult &&
+    (hasLegacyVersionMismatch || hasFormulaExpressionSource)
+  );
 }
 
 export function mergeRuntimeWorkbookIntoDocumentWorkbook(
@@ -76,6 +162,13 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
         const generatedBy = String(
           runtimeCellWithoutSource.generatedBy || '',
         ).toUpperCase();
+        if (
+          !generatedBy &&
+          isFormulaLikeDocumentCell(previousCell) &&
+          isExplicitEmptyRawRuntimeCell(runtimeCell, previousCell)
+        ) {
+          return;
+        }
         const runtimeSourceVersion =
           Number(runtimeCellWithoutSource.sourceVersion) || 0;
         const documentSourceVersion =
@@ -87,6 +180,12 @@ export function mergeRuntimeWorkbookIntoDocumentWorkbook(
           runtimeSourceVersion &&
           documentSourceVersion &&
           runtimeSourceVersion !== documentSourceVersion
+        ) {
+          return;
+        }
+        if (
+          !generatedBy &&
+          isRuntimeDependencyTokenRegression(runtimeCell, previousCell)
         ) {
           return;
         }

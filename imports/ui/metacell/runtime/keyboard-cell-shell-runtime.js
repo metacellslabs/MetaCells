@@ -28,6 +28,15 @@ function isCellOutputLinkTarget(target) {
   );
 }
 
+export function isViewportNavigationFocus(app, input) {
+  if (!app || !input) return false;
+  return !!(
+    app.activeInput === input &&
+    String(app.viewportNavigationActiveCellId || '').toUpperCase() ===
+      String(input.id || '').toUpperCase()
+  );
+}
+
 var activeCallRecordingAudio = null;
 var activeCallRecordingButton = null;
 
@@ -328,6 +337,7 @@ export function bindDelegatedCellShellEvents(app) {
     if (isCellOutputLinkTarget(e.target)) return;
     var input = resolveGridCellBodyInputFromEvent(app, e);
     if (!input) return;
+    if (isViewportNavigationFocus(app, input)) return;
     app.setActiveInput(input);
     app.syncAIDraftLock();
     showFloatingCellActions(app, input);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { rpc } from '../../../../lib/rpc-client.js';
+import { loadRuntimeV2SheetDocument } from '../../metacell/runtime/runtime-v2-client.js';
 import { fetchSettingsCachedLazy } from './load-ui-data-cache.js';
 
 export function useSheetDocumentLoader(sheetId) {
@@ -12,6 +13,7 @@ export function useSheetDocumentLoader(sheetId) {
     setIsLoading(true);
     setLoadErrorText('');
     rpc('sheets.one', sheetId)
+      .then((sheetData) => loadRuntimeV2SheetDocument(sheetData))
       .then((sheetData) => {
         setSheet(sheetData);
         setIsLoading(false);

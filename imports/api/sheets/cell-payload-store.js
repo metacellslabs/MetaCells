@@ -42,7 +42,7 @@ function normalizeCellTextOwner(options = {}, sheetId = '', cellId = '', fieldKe
   };
 }
 
-function buildCellTextEntryId(owner) {
+function buildCellTextEntryId(owner, checksum = '') {
   return crypto
     .createHash('sha256')
     .update(
@@ -51,6 +51,7 @@ function buildCellTextEntryId(owner) {
         String(owner.ownerId || ''),
         String(owner.fieldKey || ''),
         String(owner.scope || ''),
+        String(checksum || ''),
       ].join('\n'),
     )
     .digest('hex');
@@ -110,10 +111,10 @@ export function getDisplayShort(text, limit = CELL_TEXT_DISPLAY_LIMIT) {
 
 async function upsertCellTextEntry(owner, text) {
   const value = String(text == null ? '' : text);
-  const entryId = buildCellTextEntryId(owner);
+  const checksum = buildTextChecksum(value);
+  const entryId = buildCellTextEntryId(owner, checksum);
   const now = new Date();
   const existing = await CellPayloadEntries.findByIdAsync(entryId);
-  const checksum = buildTextChecksum(value);
   if (
     existing &&
     String(existing.checksum || '') === checksum &&

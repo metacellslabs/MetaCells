@@ -146,7 +146,7 @@ export function setActiveInput(app, input) {
   }
   if (!app.extendSelectionNav) {
     setSelectionAnchor(app, input.id);
-    clearSelectionRange(app);
+    clearSelectionRange(app, { publish: false });
   }
   updateAxisHeaderHighlight(app);
   applyDependencyHighlight(app);
@@ -165,7 +165,7 @@ export function setActiveInput(app, input) {
     app.syncAISpillMatrixOutline();
   }
   if (typeof app.publishUiState === 'function') {
-    app.publishUiState({ immediate: true });
+    app.publishUiState();
   }
 }
 
@@ -231,11 +231,12 @@ export function setSelectionAnchor(app, cellId) {
   app.selectionAnchorId = String(cellId || '').toUpperCase();
 }
 
-export function clearSelectionRange(app) {
+export function clearSelectionRange(app, options) {
+  var opts = options && typeof options === 'object' ? options : {};
   clearSelectionRangeModel(app);
   clearSelectionHighlight(app);
   app.syncAttachButtonState();
-  if (typeof app.publishUiState === 'function') {
+  if (opts.publish !== false && typeof app.publishUiState === 'function') {
     app.publishUiState({ immediate: true });
   }
 }

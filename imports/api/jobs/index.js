@@ -349,6 +349,14 @@ async function executeJetStreamDeliveredJob(type, delivery, handler) {
   });
 }
 
+function getJetStreamHandlerConfig(type) {
+  return {
+    concurrency: getHandlerConcurrency(type),
+    ackWaitMs: getHandlerLeaseTimeoutMs(type),
+    maxDeliver: Math.max(100, getHandlerMaxAttempts(type)),
+  };
+}
+
 function startRecoverySweep() {
   localExecutor.startRecoverySweep(() => {
     pokeJobsWorker();
@@ -370,12 +378,7 @@ export function registerJobHandler(type, options) {
 
   if (jobsWorkerStarted) {
     ensureJobsExecutionBackendType(normalizedType, {
-      concurrency: getHandlerConcurrency(normalizedType),
-      ackWaitMs: Math.max(
-        getHandlerLeaseTimeoutMs(normalizedType),
-        getHandlerTimeoutMs(normalizedType),
-      ),
-      maxDeliver: getHandlerMaxAttempts(normalizedType),
+      ...getJetStreamHandlerConfig(normalizedType),
       onDelivery: async (delivery) => {
         const handler = ensureHandler(normalizedType);
         await executeJetStreamDeliveredJob(normalizedType, delivery, handler);
@@ -554,6 +557,74 @@ export async function enqueueDurableJob({
   return hydrateJobRecordPayload(job);
 }
 
+export async function requeueDurableJob(job, reason = '') {
+  const jobId = String(job && job._id ? job._id : '').trim();
+  const type = String(job && job.type ? job.type : '').trim();
+  if (!jobId || !type) {
+    throw new Error('requeueDurableJob requires an existing job with _id and type');
+  }
+  ensureHandler(type);
+  const queuedAt = nowDate();
+  await Jobs.updateAsync(
+    { _id: jobId },
+    {
+      $set: {
+        status: JOB_STATUS.QUEUED,
+        updatedAt: queuedAt,
+        startedAt: null,
+        completedAt: null,
+        result: null,
+        resultMeta: null,
+        lastError: String(reason || 'Requeued job'),
+        notBeforeAt: null,
+        nextRetryAt: null,
+      },
+    },
+  );
+  const nextJob = (await Jobs.findOneAsync(jobId)) || {
+    ...job,
+    status: JOB_STATUS.QUEUED,
+    updatedAt: queuedAt,
+    startedAt: null,
+    completedAt: null,
+    result: null,
+    resultMeta: null,
+    lastError: String(reason || 'Requeued job'),
+    notBeforeAt: null,
+    nextRetryAt: null,
+  };
+  await appendJobLog(nextJob, 'requeued', {
+    reason: String(reason || ''),
+    backend: getJobsBackendKind(),
+  });
+  publishJobEvent('jobs.state', nextJob, {
+    status: JOB_STATUS.QUEUED,
+    message: String(reason || ''),
+  });
+  try {
+    const accepted = await enqueueJobToExecutionBackend({
+      type,
+      jobId,
+      notBeforeAt: null,
+      messageIdSuffix: `requeue:${queuedAt.getTime()}`,
+    });
+    if (accepted === false) {
+      throw new Error(
+        `Jobs backend ${getJobsBackendKind()} did not accept job ${jobId}`,
+      );
+    }
+  } catch (error) {
+    log('backend.requeue_error', {
+      type,
+      jobId,
+      backend: getJobsBackendKind(),
+      message: toErrorMessage(error),
+    });
+    await failJobBackendEnqueue(nextJob, error);
+  }
+  return hydrateJobRecordPayload(nextJob);
+}
+
 export async function waitForJobResult(jobId, options = {}) {
   const timeoutMs = Math.max(
     1_000,
@@ -570,6 +641,7 @@ export async function waitForJobResult(jobId, options = {}) {
       fields: {
         status: 1,
         result: 1,
+        resultMeta: 1,
         lastError: 1,
       },
     });
@@ -580,7 +652,25 @@ export async function waitForJobResult(jobId, options = {}) {
       const hydratedJob = await hydrateJobRecordPayload({
         _id: String(jobId || ''),
         result: job.result,
+        resultMeta: job.resultMeta,
       });
+      if (options && options.includeResultMeta === true) {
+        return {
+          __jobResultEnvelope: true,
+          result:
+            hydratedJob && Object.prototype.hasOwnProperty.call(hydratedJob, 'result')
+              ? hydratedJob.result
+              : job.result,
+          resultMeta:
+            hydratedJob &&
+            hydratedJob.resultMeta &&
+            typeof hydratedJob.resultMeta === 'object'
+              ? hydratedJob.resultMeta
+              : job.resultMeta && typeof job.resultMeta === 'object'
+                ? job.resultMeta
+                : {},
+        };
+      }
       return hydratedJob && Object.prototype.hasOwnProperty.call(hydratedJob, 'result')
         ? hydratedJob.result
         : job.result;
@@ -589,6 +679,18 @@ export async function waitForJobResult(jobId, options = {}) {
       throw new Error(String(job.lastError || 'Job failed'));
     }
     if (job.status === JOB_STATUS.CANCELLED) {
+      if (options && options.includeResultMeta === true) {
+        return {
+          __jobResultEnvelope: true,
+          result: '',
+          resultMeta: {
+            skipped: true,
+            reason: 'cancelled',
+            providerFetch: false,
+            message: String(job.lastError || 'Job cancelled'),
+          },
+        };
+      }
       throw new Error(String(job.lastError || 'Job cancelled'));
     }
     const remainingMs = Math.max(0, timeoutMs - (Date.now() - startedAt));
@@ -609,14 +711,7 @@ export function startJobsWorker() {
   if (!getJobsBackendCapabilities().needsLocalDrainWakeup) {
     startJetStreamWorkerRuntime({
       listTypes: () => listRegisteredJobHandlerTypes(),
-      getTypeConfig: (type) => ({
-        concurrency: getHandlerConcurrency(type),
-        ackWaitMs: Math.max(
-          getHandlerLeaseTimeoutMs(type),
-          getHandlerTimeoutMs(type),
-        ),
-        maxDeliver: getHandlerMaxAttempts(type),
-      }),
+      getTypeConfig: (type) => getJetStreamHandlerConfig(type),
       onDelivery: async (delivery) => {
         const type = String(delivery && delivery.type ? delivery.type : '').trim();
         if (!type) {
@@ -737,3 +832,7 @@ registerMethods({
     return job && job._id;
   },
 });
+
+export const __testing = {
+  getJetStreamHandlerConfig,
+};

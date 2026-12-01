@@ -1,38 +1,18 @@
 // Description: mention methods extracted from FormulaEngine for smaller logical modules.
 import { getAIResultMode } from '../../lib/ai-formula.js';
 import {
-  CELL_REFERENCE_SOURCE,
   normalizeCellReference,
 } from '../../lib/cell-reference.js';
+import {
+  collectExplicitMentionTokens,
+  replaceExplicitMentionTokens,
+} from '../../lib/formula-dependency-parser.js';
 import {
   CELL_STATUSES,
   RUNTIME_STATUS_CODES,
   normalizeCellStatusCode,
   runtimeStatusText,
 } from '../../lib/cell-state.js';
-
-var EXPLICIT_MENTION_PATTERN = new RegExp(
-  `(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE}):(${CELL_REFERENCE_SOURCE})|(_)?@(?:'([^']+)'|([A-Za-z][A-Za-z0-9 _-]*))!(${CELL_REFERENCE_SOURCE})|(_)?@(${CELL_REFERENCE_SOURCE})|(_)?@([A-Za-z_][A-Za-z0-9_]*)`,
-  'g',
-);
-
-function expandRowOnlyMentionRanges(text) {
-  return String(text == null ? '' : text).replace(
-    /(_)?@((?:'[^']+'|[A-Za-z][A-Za-z0-9 _-]*)!)?(\$?[A-Za-z]+)(\$?[0-9]+):\$?([0-9]+)\b/g,
-    function (_match, rawPrefix, sheetPrefix, columnLabel, startRow, endRow) {
-      return (
-        (rawPrefix || '') +
-        '@' +
-        (sheetPrefix || '') +
-        columnLabel +
-        startRow +
-        ':' +
-        columnLabel +
-        endRow
-      );
-    },
-  );
-}
 
 function markPendingFormulaDependency(options, message) {
   var opts = options && typeof options === 'object' ? options : null;
@@ -47,82 +27,7 @@ function markPendingFormulaDependency(options, message) {
 
 export const mentionMethods = {
   collectExplicitMentionTokens(text) {
-    var source = expandRowOnlyMentionRanges(text);
-    if (!source) return [];
-
-    var pattern = EXPLICIT_MENTION_PATTERN;
-    var results = [];
-    var seen = {};
-    var match;
-
-    while ((match = pattern.exec(source))) {
-      var token = null;
-
-      if (match[4] && match[5]) {
-        var rangeSheetName = match[2] || match[3] || '';
-        token = {
-          rawMode: match[1] === '_',
-          kind: 'sheet-region',
-          displayToken:
-            '@' +
-            (match[2]
-              ? "'" + rangeSheetName + "'"
-              : String(rangeSheetName || '')) +
-            '!' +
-            normalizeCellReference(match[4]) +
-            ':' +
-            normalizeCellReference(match[5]),
-          sheetName: rangeSheetName,
-          startCellId: normalizeCellReference(match[4]),
-          endCellId: normalizeCellReference(match[5]),
-        };
-      } else if (match[7] && match[8]) {
-        token = {
-          rawMode: match[6] === '_',
-          kind: 'region',
-          displayToken:
-            '@' +
-            normalizeCellReference(match[7]) +
-            ':' +
-            normalizeCellReference(match[8]),
-          startCellId: normalizeCellReference(match[7]),
-          endCellId: normalizeCellReference(match[8]),
-        };
-      } else if (match[12]) {
-        var sheetName = match[10] || match[11] || '';
-        token = {
-          rawMode: match[9] === '_',
-          kind: 'sheet-cell',
-          displayToken:
-            '@' +
-            (match[10] ? "'" + sheetName + "'" : String(sheetName || '')) +
-            '!' +
-            normalizeCellReference(match[12]),
-          sheetName: sheetName,
-          cellId: normalizeCellReference(match[12]),
-        };
-      } else if (match[14]) {
-        token = {
-          rawMode: match[13] === '_',
-          kind: 'plain',
-          displayToken: '@' + normalizeCellReference(match[14]),
-          token: normalizeCellReference(match[14]),
-        };
-      } else if (match[16]) {
-        token = {
-          rawMode: match[15] === '_',
-          kind: 'plain',
-          displayToken: '@' + String(match[16] || '').trim(),
-          token: String(match[16] || '').trim(),
-        };
-      }
-
-      if (!token || !token.displayToken || seen[token.displayToken]) continue;
-      seen[token.displayToken] = true;
-      results.push(token);
-    }
-
-    return results;
+    return collectExplicitMentionTokens(text);
   },
 
   recordExplicitMentionDependency(sheetId, mention, options) {
@@ -381,10 +286,9 @@ export const mentionMethods = {
     if (!source || source.indexOf('@') === -1) return source;
     var resolutionOptions =
       options && typeof options === 'object' ? { ...options } : null;
-    var pattern = EXPLICIT_MENTION_PATTERN;
 
-    return source.replace(
-      pattern,
+    return replaceExplicitMentionTokens(
+      source,
       (
         matchText,
         rangeRawPrefix,

@@ -44,6 +44,38 @@ function isPendingDependencyDisplayValue(value) {
   return isRuntimePendingPlaceholder(normalized) || isRuntimeWaitingText(normalized);
 }
 
+function hasPendingDependencyPlaceholderInPromptValue(value) {
+  if (typeof value === 'string') {
+    if (isPendingDependencyDisplayValue(value)) return true;
+    var lines = value.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i += 1) {
+      var line = String(lines[i] || '').trim();
+      if (!line) continue;
+      var contextMatch = /^-\s*[^:]+:\s*(.*)$/.exec(line);
+      if (
+        contextMatch &&
+        isPendingDependencyDisplayValue(contextMatch[1])
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    for (var i = 0; i < value.length; i += 1) {
+      if (hasPendingDependencyPlaceholderInPromptValue(value[i])) return true;
+    }
+    return false;
+  }
+  if (value && typeof value === 'object') {
+    for (var key in value) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      if (hasPendingDependencyPlaceholderInPromptValue(value[key])) return true;
+    }
+  }
+  return false;
+}
+
 // Description: ai methods extracted from FormulaEngine for smaller logical modules.
 export const aiMethods = {
   buildAISpillPresentationMatrix(mode, matrix) {
@@ -74,6 +106,16 @@ export const aiMethods = {
       return column + value;
     }
     return column + ' contains "' + value.replace(/"/g, '\\"') + '"';
+  },
+
+  preparedAIPromptHasPendingDependency(prepared) {
+    var prompt = prepared && typeof prepared === 'object' ? prepared : null;
+    if (!prompt) return false;
+    return (
+      hasPendingDependencyPlaceholderInPromptValue(prompt.userPrompt) ||
+      hasPendingDependencyPlaceholderInPromptValue(prompt.systemPrompt) ||
+      hasPendingDependencyPlaceholderInPromptValue(prompt.userContent)
+    );
   },
 
   applyAISpillPromptControls(sheetId, sourceCellId, promptText) {
@@ -1234,6 +1276,12 @@ export const aiMethods = {
       return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
+    if (this.preparedAIPromptHasPendingDependency(prepared)) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
+    }
     var prompt = prepared.userPrompt;
     if (!String(prompt == null ? '' : prompt).trim()) {
       if (runtimeMeta) {
@@ -1309,6 +1357,11 @@ export const aiMethods = {
           promptTemplate: this.normalizeQueuedPromptTemplate(text),
           count: total,
           dependencies: dependencies,
+          dependencyTokenDependencies:
+            this.getAsyncCellDependencyTokenDependencies(
+              options,
+              dependencies,
+            ),
           attachmentLinks: prepared.attachmentLinks,
         }),
       },
@@ -1370,6 +1423,12 @@ export const aiMethods = {
       return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
     }
     var prepared = this.prepareAIPrompt(sheetId, text, stack, promptOptions);
+    if (this.preparedAIPromptHasPendingDependency(prepared)) {
+      if (runtimeMeta) {
+        runtimeMeta.spillMatrix = [];
+      }
+      return runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
+    }
     var prompt = prepared.userPrompt;
     if (!String(prompt == null ? '' : prompt).trim()) {
       if (runtimeMeta) {
@@ -1444,6 +1503,11 @@ export const aiMethods = {
           colsLimit: cols,
           rowsLimit: rows,
           dependencies: dependencies,
+          dependencyTokenDependencies:
+            this.getAsyncCellDependencyTokenDependencies(
+              options,
+              dependencies,
+            ),
           attachmentLinks: prepared.attachmentLinks,
         }),
       });
@@ -1807,6 +1871,8 @@ export const aiMethods = {
     );
     var mentionOptions = Object.assign({}, options || {}, {
       aiPromptPreferDisplay: !hasVirtualFormulaOverrides,
+      forceRefreshAI: false,
+      manualTriggerAI: false,
     });
     var channelLabels = extractChannelMentionLabels(rawText);
     for (var c = 0; c < channelLabels.length; c++) {

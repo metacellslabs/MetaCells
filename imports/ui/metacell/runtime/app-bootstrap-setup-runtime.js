@@ -84,6 +84,7 @@ export function setupSpreadsheetAppBootstrap(app) {
   }
   app.applyActiveSheetLayout();
   restoreSheetScrollPosition(app, app.activeSheetId);
+  setupViewportRenderingRuntime(app);
   app.renderCurrentSheetFromStorage();
   restoreSheetActiveCell(app, app.activeSheetId);
   if (typeof app.publishUiState === 'function') {
@@ -122,7 +123,6 @@ export function setupSpreadsheetAppInteractive(app) {
     app.detachSheetEventSubscription();
   }
   app.detachSheetEventSubscription = attachSheetEventSubscription(app);
-  setupViewportRenderingRuntime(app);
   app.startUncomputedMonitor();
   app.renderTabs();
   if (app.isReportActive()) {

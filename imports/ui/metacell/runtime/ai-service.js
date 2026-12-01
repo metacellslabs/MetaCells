@@ -35,14 +35,21 @@ const WEBSITE_SYSTEM_PROMPT = [
 ].join('\n');
 
 function shouldForceRefreshDurableJob(forceRefresh, queueMeta) {
-  if (!forceRefresh) return false;
   var meta = queueMeta && typeof queueMeta === 'object' ? queueMeta : {};
   var triggeredBy = String(meta.triggeredBy || '').trim().toLowerCase();
-  return (
+  if (
     meta.manualTriggerAI === true ||
     triggeredBy === 'user' ||
     triggeredBy === 'manual' ||
     triggeredBy === 'refresh'
+  ) {
+    return true;
+  }
+  if (!forceRefresh) return false;
+  if (triggeredBy === 'auto' && meta.forceRefresh !== true) return false;
+  return (
+    meta.forceRefresh === true ||
+    forceRefresh === true
   );
 }
 
@@ -56,6 +63,15 @@ function shouldDebounceAutoRequest(queueMeta) {
     .trim()
     .toLowerCase();
   if (reason === 'edit-commit' || reason === 'raw-edit') return false;
+  if (
+    reason === 'ai-result-apply' ||
+    reason === 'ai-result-downstream-compute' ||
+    reason === 'async-completion' ||
+    reason === 'runtime-continuation' ||
+    reason.indexOf('ai-result') === 0
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -79,6 +95,59 @@ function unwrapAIOutputContent(value) {
   }
   if (value.accepted === true) return '';
   return value;
+}
+
+export function isSkippedAIJobResultEnvelope(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (value.__jobResultEnvelope !== true) return false;
+  var meta = value.resultMeta && typeof value.resultMeta === 'object'
+    ? value.resultMeta
+    : {};
+  var reason = String(meta.reason || '').trim();
+  return !!(
+    meta.skipped === true ||
+    meta.anomaly === true ||
+    reason === 'cancelled' ||
+    reason === 'skip_superseded' ||
+    reason === 'waiting_dependencies'
+  );
+}
+
+function isAcceptedAIJobResponse(value) {
+  return !!(
+    value &&
+    typeof value === 'object' &&
+    value.accepted === true
+  );
+}
+
+export function isInvalidAIResultCacheValue(value) {
+  if (isSkippedAIJobResultEnvelope(value)) return true;
+  if (value == null) return false;
+  if (typeof value === 'string') {
+    var normalized = value.trim();
+    if (!normalized) return false;
+    if (
+      normalized === runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC) ||
+      normalized === '(empty response)' ||
+      normalized.indexOf('#AI_ERROR:') === 0 ||
+      normalized === '[object Object]' ||
+      normalized === '[object Promise]' ||
+      normalized === '[object AsyncFunction]' ||
+      normalized === '[object Function]' ||
+      /^[\$€£]?\s*1[0-9]{12}$/.test(normalized)
+    ) {
+      return true;
+    }
+    if (/^Waiting for .+ to recompute$/.test(normalized)) return true;
+    if (/^Params:\s+.+\s+are empty$/.test(normalized)) return true;
+    return false;
+  }
+  if (Array.isArray(value)) {
+    if (!value.length) return false;
+    return value.some((entry) => isInvalidAIResultCacheValue(entry));
+  }
+  return false;
 }
 
 function extractAIOutputText(value, seen) {
@@ -282,6 +351,10 @@ export class AIService {
         : function () {
             return '';
           };
+    this.onAccepted =
+      typeof context.onAccepted === 'function'
+        ? context.onAccepted
+        : function () {};
     this.cache = {};
     this.pending = {};
     this.model = null;
@@ -303,6 +376,15 @@ export class AIService {
   }
 
   waitForPendingRequests() {
+    if (
+      this.autoDebounceActive ||
+      Object.keys(this.queuedAutoRequests || {}).length
+    ) {
+      if (this.autoDebounceTimer) clearTimeout(this.autoDebounceTimer);
+      this.autoDebounceTimer = null;
+      this.autoDebounceActive = false;
+      this.flushQueuedAutoRequests();
+    }
     if (!this._pendingPromises.length) return Promise.resolve();
     // Use .catch to swallow rejections — we only need to wait for all
     // requests to settle (succeed or fail), not propagate errors.
@@ -320,6 +402,16 @@ export class AIService {
       var idx = self._pendingPromises.indexOf(promise);
       if (idx >= 0) self._pendingPromises.splice(idx, 1);
     });
+  }
+
+  handleAcceptedJob(cacheKey, queueMeta, pendingValue) {
+    delete this.pending[cacheKey];
+    delete SHARED_AI_PENDING[cacheKey];
+    return Promise.resolve(this.onAccepted(queueMeta || null)).then(
+      function () {
+        return pendingValue;
+      },
+    );
   }
 
   buildQueueMeta(meta) {
@@ -564,8 +656,26 @@ export class AIService {
       forceRefresh,
       queueMeta,
     );
+    if (String(queueMeta && queueMeta.sourceCellId || '').toUpperCase() === 'H1') {
+      console.info('[ai-service] ask-decision', {
+        sourceCellId: 'H1',
+        mode,
+        hasCached: typeof cached !== 'undefined',
+        requestForced,
+        suppressionBlocked,
+        shouldRequest,
+        forceRefresh,
+        durableForceRefresh,
+        autoDebounceActive: !!this.autoDebounceActive,
+        triggerReason: String(queueMeta && (queueMeta.triggerReason || queueMeta.computeReasonAI) || ''),
+      });
+    }
 
-    if (typeof cached !== 'undefined' && !durableForceRefresh) {
+    if (
+      typeof cached !== 'undefined' &&
+      !durableForceRefresh &&
+      !this.manualTrigger
+    ) {
       return cached;
     }
 
@@ -596,7 +706,8 @@ export class AIService {
       }
     }
 
-    if (typeof cached !== 'undefined' && !forceRefresh) return cached;
+    if (typeof cached !== 'undefined' && !forceRefresh && !this.manualTrigger)
+      return cached;
     return mode === AI_MODE.manual
       ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
       : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
@@ -618,7 +729,12 @@ export class AIService {
       cacheKey,
       this.loadListCache(cacheKey),
     );
-    if (cached && cached.length && typeof onResult === 'function') {
+    if (
+      cached &&
+      cached.length &&
+      !this.manualTrigger &&
+      typeof onResult === 'function'
+    ) {
       onResult(cached);
     }
     var mode = this.getMode();
@@ -635,7 +751,7 @@ export class AIService {
       queueMeta,
     );
 
-    if (cached && cached.length && !durableForceRefresh) {
+    if (cached && cached.length && !durableForceRefresh && !this.manualTrigger) {
       return cached[0];
     }
 
@@ -670,7 +786,7 @@ export class AIService {
       }
     }
 
-    if (cached && cached.length) return cached[0];
+    if (cached && cached.length && !this.manualTrigger) return cached[0];
     return mode === AI_MODE.manual
       ? runtimeStatusText(RUNTIME_STATUS_CODES.MANUAL_RUN_REQUIRED)
       : runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC);
@@ -711,7 +827,7 @@ export class AIService {
       cacheKey,
       this.loadTableCache(cacheKey),
     );
-    if (cached && cached.length) {
+    if (cached && cached.length && !this.manualTrigger) {
       if (typeof opts.onResult === 'function') opts.onResult(cached);
       return Promise.resolve(cached);
     }
@@ -800,10 +916,14 @@ export class AIService {
   }
 
   loadCache(cacheKey) {
-    if (Object.prototype.hasOwnProperty.call(this.cache, cacheKey))
-      return this.cache[cacheKey];
+    if (Object.prototype.hasOwnProperty.call(this.cache, cacheKey)) {
+      var localCached = this.cache[cacheKey];
+      if (!isInvalidAIResultCacheValue(localCached)) return localCached;
+      delete this.cache[cacheKey];
+    }
     var stored = this.storageService.getCacheValue(cacheKey);
     if (typeof stored !== 'undefined') {
+      if (isInvalidAIResultCacheValue(stored)) return;
       this.cache[cacheKey] = stored;
       return stored;
     }
@@ -811,6 +931,10 @@ export class AIService {
     // so this instance can pick up answers from parallel computeSheetSnapshot calls.
     if (Object.prototype.hasOwnProperty.call(SHARED_AI_RESULT_CACHE, cacheKey)) {
       var sharedResult = SHARED_AI_RESULT_CACHE[cacheKey];
+      if (isInvalidAIResultCacheValue(sharedResult)) {
+        delete SHARED_AI_RESULT_CACHE[cacheKey];
+        return;
+      }
       this.cache[cacheKey] = sharedResult;
       return sharedResult;
     }
@@ -1528,8 +1652,8 @@ export class AIService {
         return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
-        if (this.acceptedOnlyTransport) {
-          return '';
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(content)) {
+          return this.handleAcceptedJob(cacheKey, preparedQueueMeta, '');
         }
         var result = this.buildWebsiteAttachmentSource(fileName, content, {
           websiteContextArtifacts,
@@ -1565,7 +1689,18 @@ export class AIService {
     userContent,
     queueMeta,
   ) {
+    var isDebugH1 =
+      String(queueMeta && queueMeta.sourceCellId || '').toUpperCase() === 'H1';
+    if (isDebugH1) {
+      console.info('[ai-service] requestAsk-enter', {
+        sourceCellId: 'H1',
+        hasLocalPending: !!this.pending[cacheKey],
+        hasSharedPending: !!SHARED_AI_PENDING[cacheKey],
+        forceRefresh: !!forceRefresh,
+      });
+    }
     if (this.pending[cacheKey]) {
+      if (isDebugH1) console.info('[ai-service] requestAsk-return-local-pending');
       return;
     }
     if (SHARED_AI_PENDING[cacheKey]) {
@@ -1575,12 +1710,18 @@ export class AIService {
       if (sharedP && typeof sharedP.then === 'function') {
         this._trackPromise(sharedP.catch(function () {}));
       }
+      if (isDebugH1) console.info('[ai-service] requestAsk-return-shared-pending');
       return;
     }
 
     if (!forceRefresh) {
       var existing = this.loadCache(cacheKey);
       if (typeof existing !== 'undefined') {
+        if (isDebugH1) {
+          console.info('[ai-service] requestAsk-return-cache', {
+            value: String(existing || '').slice(0, 120),
+          });
+        }
         return;
       }
     }
@@ -1617,6 +1758,12 @@ export class AIService {
     var enqueueMethod = this.acceptedOnlyTransport
       ? this.requestChatAccepted.bind(this)
       : this.requestChat.bind(this);
+    if (isDebugH1) {
+      console.info('[ai-service] requestAsk-enqueue', {
+        acceptedOnlyTransport: !!this.acceptedOnlyTransport,
+        cacheKey: String(cacheKey || '').slice(0, 80),
+      });
+    }
     var requestPromise = this.enrichPromptWithFetchedUrls(prompt)
       .then((finalPrompt) => {
         messages[messages.length - 1] = {
@@ -1626,11 +1773,20 @@ export class AIService {
         return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
-        if (this.acceptedOnlyTransport) {
-          return content;
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(content)) {
+          return this.handleAcceptedJob(
+            cacheKey,
+            preparedQueueMeta,
+            runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC),
+          );
+        }
+        if (isSkippedAIJobResultEnvelope(content)) {
+          return done().then(() =>
+            runtimeStatusText(RUNTIME_STATUS_CODES.PENDING_GENERIC),
+          );
         }
         var answer = this.appendAttachmentLinksToAnswer(
-          String(content || '').trim() || '(empty response)',
+          String(unwrapAIOutputContent(content) || '').trim() || '(empty response)',
           queueMeta,
         );
         this.cache[cacheKey] = answer;
@@ -1725,11 +1881,14 @@ export class AIService {
         return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
-        if (this.acceptedOnlyTransport) {
-          return [];
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(content)) {
+          return this.handleAcceptedJob(cacheKey, preparedQueueMeta, []);
+        }
+        if (isSkippedAIJobResultEnvelope(content)) {
+          return done().then(() => []);
         }
         var enriched = this.appendAttachmentLinksToAnswer(
-          String(content || ''),
+          String(unwrapAIOutputContent(content) || ''),
           queueMeta,
         );
         var options = this.parseListOptions(enriched, count);
@@ -1828,10 +1987,17 @@ export class AIService {
         return enqueueMethod(messages, preparedQueueMeta);
       })
       .then((content) => {
-        if (this.acceptedOnlyTransport) {
-          return [];
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(content)) {
+          return this.handleAcceptedJob(cacheKey, preparedQueueMeta, []);
         }
-        var matrix = this.parseTableResponse(String(content || ''), cols, rows);
+        if (isSkippedAIJobResultEnvelope(content)) {
+          return done().then(() => []);
+        }
+        var matrix = this.parseTableResponse(
+          String(unwrapAIOutputContent(content) || ''),
+          cols,
+          rows,
+        );
         this.cache[cacheKey] = matrix;
         this.storageService.setCacheValue(cacheKey, JSON.stringify(matrix));
         SHARED_AI_RESULT_CACHE[cacheKey] = matrix;
@@ -1897,8 +2063,8 @@ export class AIService {
           : null,
     })
       .then((attachmentSource) => {
-        if (this.acceptedOnlyTransport) {
-          return '';
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(attachmentSource)) {
+          return this.handleAcceptedJob(cacheKey, queueMeta, '');
         }
         var result = String(attachmentSource || '').trim();
         if (!result) {
@@ -1978,8 +2144,8 @@ export class AIService {
           : null,
     })
       .then((attachmentSource) => {
-        if (this.acceptedOnlyTransport) {
-          return '';
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(attachmentSource)) {
+          return this.handleAcceptedJob(cacheKey, queueMeta, '');
         }
         var result = String(attachmentSource || '').trim();
         if (!result) {
@@ -2044,8 +2210,8 @@ export class AIService {
       mediaKind: String(mediaKind || ''),
     })
       .then((attachmentSource) => {
-        if (this.acceptedOnlyTransport) {
-          return '';
+        if (this.acceptedOnlyTransport && isAcceptedAIJobResponse(attachmentSource)) {
+          return this.handleAcceptedJob(cacheKey, queueMeta, '');
         }
         var result = String(attachmentSource || '').trim();
         if (!result) {
@@ -2284,6 +2450,18 @@ export class AIService {
         .trim();
       if (!line) continue;
       options.push(line);
+    }
+
+    if (options.length <= 1) {
+      var pipeFallback = source
+        .split(/\s+\|\s+|\s*\|\s*/g)
+        .map(function (part) {
+          return part.trim();
+        })
+        .filter(Boolean);
+      if (pipeFallback.length > options.length) {
+        options = pipeFallback;
+      }
     }
 
     if (!options[0]) {

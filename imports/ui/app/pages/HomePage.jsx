@@ -9,7 +9,7 @@ import { fetchSettingsCachedLazy } from './load-ui-data-cache.js';
 import { UniversalSearchBox } from '../components/UniversalSearchBox.jsx';
 import { WorkflowCard } from '../components/WorkflowCard.jsx';
 import { WorkflowPageTemplate } from '../components/WorkflowPageTemplate.jsx';
-import { notifyAppError } from '../notifications.js';
+import { notifyAppError, notifyAppMessage } from '../notifications.js';
 import { useAuth } from '../auth.jsx';
 import { VIRTUAL_FORMULA_RUN_STATUSES } from '../../../lib/cell-state.js';
 import '../../../../client/styles/pages/home.css';
@@ -559,6 +559,7 @@ export function HomePage({
     return unsubscribe;
   }, []);
   const [isCreating, setIsCreating] = useState(false);
+  const [isImportingWorkbook, setIsImportingWorkbook] = useState(false);
   const handleCreateSheet = () => {
     if (isCreating) return;
     setIsCreating(true);
@@ -581,6 +582,44 @@ export function HomePage({
       notifyAppError(error.reason || error.message || 'Failed to create metacell');
     });
   };
+  const handleImportWorkbook = useCallback(async () => {
+    if (isImportingWorkbook) return;
+    const file = await pickLocalFile({
+      accept: '.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    if (!file) return;
+    if (!/\.(?:xls|xlsx)$/i.test(String(file.name || ''))) {
+      notifyAppError('Choose an .xls or .xlsx file.');
+      return;
+    }
+    setIsImportingWorkbook(true);
+    try {
+      const { importExcelArrayBuffer } = await import('../../../lib/excel-workbook-transfer.js');
+      const imported = await importExcelArrayBuffer(await file.arrayBuffer(), {
+        fileName: file.name
+      });
+      const result = await rpc('sheets.importWorkbook', imported.name, imported.workbook);
+      const normalizedSheetId = String(result && result.sheetId || '').trim();
+      if (!normalizedSheetId) throw new Error('The imported workbook was not created.');
+      const warnings = [];
+      if (imported.summary.mergedRangeCount > 0) {
+        warnings.push(`${imported.summary.mergedRangeCount} merged range(s) were flattened`);
+      }
+      if (imported.summary.truncatedSheetCount > 0) {
+        warnings.push(`${imported.summary.truncatedSheetCount} sheet(s) exceeded the 100-sheet limit`);
+      }
+      notifyAppMessage({
+        tone: warnings.length ? 'warning' : 'success',
+        title: `Opened ${imported.name}`,
+        body: `${imported.summary.sheetCount} sheet(s), ${imported.summary.cellCount} populated cell(s)${warnings.length ? `. ${warnings.join('; ')}.` : '.'}`
+      });
+      navigate(`/metacell/${encodeURIComponent(normalizedSheetId)}`);
+    } catch (error) {
+      notifyAppError(error && (error.reason || error.message) ? String(error.reason || error.message) : 'Failed to open Excel workbook.');
+    } finally {
+      setIsImportingWorkbook(false);
+    }
+  }, [isImportingWorkbook, navigate]);
   const selectedAutomation = automations.find(item => item.installationId === selectedAutomationId) || null;
   const selectedAutomationTriggerFields = triggerInputFieldsForAutomation(selectedAutomation);
   const selectedAutomationTriggerCount = selectedAutomation ? automationTriggers.filter(trigger => String(trigger && trigger.installationId || '').trim() === String(selectedAutomation.installationId || '').trim()).length : 0;
@@ -935,6 +974,9 @@ export function HomePage({
       onClick: handleCreateSheet,
       disabled: isCreating
     }} headerActions={<>
+            <button type="button" className="home-secondary-button" onClick={handleImportWorkbook} disabled={isImportingWorkbook}>
+              {isImportingWorkbook ? 'Opening Excel...' : 'Open Excel'}
+            </button>
             {auth.enabled !== true ? <Link className="home-secondary-button" to="/settings" title={t("action.openSettings")}>{t("nav.settings")}</Link> : null}
           </>}>
         {isLoading ? <div className="home-loading-card" aria-live="polite">
