@@ -537,3 +537,10 @@
   - passed: `24 passing`
 - `test run on port 3198`
   - passed: `24 passing`
+
+### 2026-12-01 production rollout follow-up
+
+- Allow workbook owners to discover Runtime V2 rollout mode before execution is
+  allowlisted, so production shadow workbooks remain accessible in the UI.
+- Keep execution allowlists and workbook ownership checks intact; add production
+  HTTP access regression coverage and architecture-aware image deployment checks.

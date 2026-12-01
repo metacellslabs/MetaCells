@@ -2813,7 +2813,9 @@ test('OpenAI call monitor stores transcript and submit_call_report result', asyn
     do {
       state = await VoiceFormulaState.findOneAsync(stateId);
       const persistedSheet = await TestSheets.findOneAsync('sheet-voice-test');
-      if (state?.status === 'completed' && persistedSheet?.runtimeWorkbook?.sheets?.['sheet-1']?.cells?.D1?.state === 'resolved') break;
+      const persistedCell = persistedSheet?.runtimeWorkbook?.sheets?.['sheet-1']?.cells?.D1;
+      if (state?.status === 'completed' && persistedCell?.state === 'resolved' &&
+          persistedCell.value === state.displayValue) break;
       await wait();
     } while (Date.now() < deadline);
     assert.equal(state.status, 'completed');

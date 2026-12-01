@@ -147,7 +147,12 @@ async function assertWorkbookAccess(req, workbookId) {
     error.code = 'runtime_v2_workbook_required';
     throw error;
   }
-  if (!isRuntimeV2WorkbookAllowlisted(normalizedWorkbookId)) {
+  // Owners must be able to discover legacy/shadow authority before V2 is enabled.
+  // Only this metadata read bypasses the execution allowlist; ownership still applies.
+  const isRolloutRead =
+    normalizeText(req && req.method).toUpperCase() === 'GET' &&
+    /^\/runtime\/workbooks\/[^/]+\/rollout\/?$/.test(normalizeText(req && req.path));
+  if (!isRolloutRead && !isRuntimeV2WorkbookAllowlisted(normalizedWorkbookId)) {
     const error = new Error('Runtime V2 is not enabled for this workbook');
     error.statusCode = 403;
     error.code = 'runtime_v2_workbook_not_allowlisted';

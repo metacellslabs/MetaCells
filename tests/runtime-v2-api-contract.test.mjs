@@ -165,9 +165,13 @@ test.after(async () => {
   await closeDatabase();
 });
 
-async function withRuntimeV2TestServer(callback) {
+async function withRuntimeV2TestServer(callback, userId = null) {
   const app = express();
   app.use(express.json());
+  if (userId) app.use((req, _res, next) => {
+    req.auth = { user: { id: userId } };
+    next();
+  });
   app.use('/api/v2', createRuntimeV2Router());
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -3531,4 +3535,45 @@ test('Runtime V2 spill never overwrites authored target cells', {
     cellId: 'B2',
   });
   assert.equal(targetProjection.outputRef.value, 'authored value');
+});
+
+
+test('production owners can discover shadow rollout without enabling V2 execution', {
+  skip: hasPostgresTestDatabase ? false : 'METACELLS_POSTGRES_TEST_DATABASE_URL is not set',
+}, async () => {
+  const envKeys = ['NODE_ENV', 'METACELLS_AUTH_REQUIRED', 'METACELLS_RUNTIME_V2_WORKBOOK_ALLOWLIST', 'METACELLS_RUNTIME_V2_WORKBOOK_IDS'];
+  const saved = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const sheets = defineModel('sheets');
+  const workbookId = `rollout-discovery-${crypto.randomUUID()}`;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.METACELLS_AUTH_REQUIRED = 'true';
+    delete process.env.METACELLS_RUNTIME_V2_WORKBOOK_ALLOWLIST;
+    delete process.env.METACELLS_RUNTIME_V2_WORKBOOK_IDS;
+    await sheets.insertAsync({ _id: workbookId, ownerUserId: 'rollout-owner' });
+    const path = `/api/v2/runtime/workbooks/${workbookId}`;
+    await withRuntimeV2TestServer(async (baseUrl) => {
+      const discovery = await fetch(`${baseUrl}${path}/rollout`);
+      assert.equal(discovery.status, 200);
+      assert.equal((await discovery.json()).rollout.mode, 'shadow');
+      const compute = await fetch(`${baseUrl}${path}/sheets/sheet-1/compute`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      assert.equal(compute.status, 403);
+      assert.equal((await compute.json()).error.code, 'runtime_v2_workbook_not_allowlisted');
+    }, 'rollout-owner');
+    await withRuntimeV2TestServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}${path}/rollout`);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).error.code, 'runtime_v2_workbook_forbidden');
+    }, 'different-owner');
+    await withRuntimeV2TestServer(async (baseUrl) => {
+      assert.equal((await fetch(`${baseUrl}${path}/rollout`)).status, 401);
+    });
+  } finally {
+    await sheets.removeAsync({ _id: workbookId });
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });

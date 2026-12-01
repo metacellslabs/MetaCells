@@ -54,3 +54,26 @@ No assertions were removed to bypass a failing release gate. The original owner 
 ## Completed release gate
 
 After the follow-up fixes, the full suite passed: 1,044 tests, zero failures, zero skips, with isolated PostgreSQL and NATS integration enabled. Static checks, web build, cell-state typecheck, and 18 reference runtime formula regressions passed. The legacy-result normalization regression also passed. Desktop packaging is outside this web deployment.
+
+## Deployment architecture mismatch and recovery
+
+The first image was built for linux/amd64 without checking the remote host. The
+production host is aarch64. Both new containers failed immediately with
+`Exec format error`; the retained previous image was restored and web became
+healthy again. The database and named volumes were preserved. Rebuild uses
+linux/arm64. The deploy runbook and skill now require remote architecture and
+image checks, plus an on-host container smoke check before activation.
+
+## Production shadow rollout discovery
+
+The first successful container startup exposed a second release blocker: the UI
+unconditionally reads workbook rollout metadata, but the production allowlist
+also denied that metadata read. Default shadow workbooks could not open (403).
+Production was restored to the previous image. The fix exempts only GET rollout
+discovery from the execution allowlist, retaining authenticated ownership checks.
+Compute/projection requests remain gated and V2-only errors do not fall back to
+legacy. An HTTP integration regression covers owner discovery, compute denial,
+cross-owner denial and anonymous denial under NODE_ENV=production. Local
+production-mode browser validation displays the workbook and dependent values
+42/43 with no page errors. Earlier development-mode UI verification was not a
+sufficient deployment gate; production-mode workbook loading is now required.

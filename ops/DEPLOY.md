@@ -87,6 +87,30 @@ record that explicitly in the final rollout notes. Keep `.env`, `.data`,
 `node_modules`, build output, local databases, and transient database files out of
 sync operations.
 
+## Deploying a verified image when server disk is constrained
+
+Inspect `uname -m` on the server and the running image architecture before
+building. The current host is `aarch64`, requiring `linux/arm64`; do not assume
+`linux/amd64`. Build from a clean, verified main checkout, label the image with
+the full source commit, and keep an immutable release tag. Preserve a hashed
+`git archive` under `/opt/MetaCells/releases/<commit>/` for provenance. In this
+mode the image supplies application code; retain server-specific compose/env.
+
+Before replacing web/worker, stream a custom-format PostgreSQL dump to a private
+local backup and validate its catalog with `pg_restore -l`. Keep the prior image
+tagged for rollback. Load and inspect the new image on the server, including its
+architecture and revision. Run a container smoke check before activating it.
+Stop the old worker, tag the verified image as `metacells-app:server`, then use
+`docker compose ... up -d --no-deps --no-build web worker`. Verify both image IDs,
+startup, health, public auth config and a workbook. Before promotion, test
+workbook loading locally with NODE_ENV=production and no V2 allowlist; development
+defaults alone do not cover the production shadow rollout. On startup failure, restore
+the rollback image tag and recreate only web/worker immediately. Never prune
+named data volumes or the retained rollback image.
+
+Production Runtime V2 defaults to `shadow`. Image deployment does not authorize
+global workbook migration or switching all workbooks to V2-only execution.
+
 ## Prepare Environment
 
 Create the server env file:
